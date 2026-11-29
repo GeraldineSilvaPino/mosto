@@ -5,6 +5,7 @@ Modelo: GradientBoostingClassifier con 5 features enológicas.
 """
 from __future__ import annotations
 import logging
+from datetime import timedelta
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 import warnings
@@ -73,7 +74,10 @@ def evaluar_proceso_cinetica(db, process) -> Optional[Dict[str, Any]]:
     end = observation_end(process, cutoff, process_clock_at(db, process.id, cutoff))
     result = process_kinetics(db, process, end, received_as_of=cutoff)
     feat = result['features']
+    ages = [channel['latest_age_seconds'] for channel in result['channels'].values()]
+    latest = end - timedelta(seconds=max(ages)) if all(age is not None for age in ages) else None
     metrics = {
+        'ultima_muestra_ml': latest,
         'brix_suavizado': feat['brix_mean_1h'],
         'temp_suavizada': feat['temperature_mean_1h'],
         'pendiente_brix_ventana': feat['brix_slope_6h'],
@@ -83,10 +87,18 @@ def evaluar_proceso_cinetica(db, process) -> Optional[Dict[str, Any]]:
     }
     pending = dict(riesgo_pct=None, estado_ia='RECOLECTANDO_DATOS', alerta_ia=False,
                    mensaje='Reuniendo lecturas suficientes para evaluar la tendencia.', **metrics)
+    if not result['evidence']['source']:
+        return {**pending, 'mensaje': 'Sin observaciones recibidas para las últimas 24 horas del proceso.'}
     if result['evidence']['source'] != ['simulado']:
         return {**pending, 'estado_ia': 'NO_VALIDADO',
                 'mensaje': 'Modelo experimental disponible solo para simulación.'}
     if not result['eligible']:
+        coverage = min(channel['coverage'] for channel in result['channels'].values())
+        if any(age is not None and age > 900 for age in ages):
+            pending['mensaje'] = 'Lecturas atrasadas. Esperando temperatura y °Brix recientes.'
+        else:
+            pending['mensaje'] = (f'Cobertura de las últimas 24 h: {coverage:.0%}. '
+                                  'Se requieren ambos canales continuos, recientes y de calidad válida.')
         return pending
     try:
         model = get_calibrated_model()

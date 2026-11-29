@@ -51,3 +51,6 @@ htmlcov/
 ~$*
 AUDITORIA_CONGRUENCIA_DOCUMENTAL*
 **/backend/artifacts/
+
+# Notas personales locales; la documentación técnica sí se versiona.
+**/docs/notas-personales/

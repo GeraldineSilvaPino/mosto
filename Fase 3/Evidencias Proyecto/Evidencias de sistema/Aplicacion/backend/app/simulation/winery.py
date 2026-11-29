@@ -19,9 +19,9 @@ def create_winery_fleet(db, warehouse, profile, material, model, actor):
     now = datetime.now(timezone.utc).replace(microsecond=0)
     frozen = record_version(db, profile, actor.id).configuracion
     devices, keys = [], {}
-    # Stage ages in hours. Samples are delivered for the final hour, then live.
+    # Stage ages in hours. Samples are delivered for the last 25 hours, then live.
     batches = [
-        ("healthy", 12, 23.5, 21.0, 3.48),
+        ("healthy", 28, 23.5, 21.0, 3.48),
         ("healthy", 38, 24.1, 22.0, 3.55),
         ("cold_shock", 68, 23.8, 21.5, 3.50),
         ("nutrient_depletion", 93, 24.4, 22.5, 3.60),
@@ -56,7 +56,7 @@ def create_winery_fleet(db, warehouse, profile, material, model, actor):
         key = f"MOSTO_SIM_DEVICE_{device.id}"
         keys[key] = token
         devices.append(EmitterConfig(device_id=device.id, calibration_id=calibration.id, simulation=spec,
-                                     key_env=key, first_sequence=(age-1)*12, initial_ph=ph))
+                                     key_env=key, first_sequence=(age-25)*12, initial_ph=ph))
     db.add(m.Cuba(codigo="REAL-06", bodega_id=warehouse.id, material_id=material.id,
                   sector_cuba="Sensores físicos", cap_litros=10000, estado_operativo="disponible"))
     db.flush()

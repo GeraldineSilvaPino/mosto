@@ -106,7 +106,7 @@ const prediccionML = computed(() => {
       riesgo_pct: null,
       estado_ia: 'RECOLECTANDO_DATOS',
       alerta_ia: false,
-      mensaje: 'Calibrando ventana temporal (mínimo 4 lecturas)...',
+      mensaje: 'Esperando datos del proceso.',
       brix_suavizado: null,
       temp_suavizada: null,
       pendiente_brix_ventana: null,
@@ -116,13 +116,12 @@ const prediccionML = computed(() => {
   )
 })
 
-const sinModeloValidado = computed(() => prediccionML.value.estado_ia === 'NO_VALIDADO')
 
 const estadoLabel = computed(() => {
   const map = {
-    CRITICO: 'ALTO RIESGO DE PARADA',
-    ADVERTENCIA: 'DESVIACIÓN CINÉTICA',
-    NORMAL: 'CINÉTICA SALUDABLE',
+    CRITICO: 'Riesgo estimado alto',
+    ADVERTENCIA: 'Riesgo estimado elevado',
+    NORMAL: 'Riesgo estimado bajo',
     FINALIZADA: 'BRIX EN TRAMO FINAL',
     RECOLECTANDO_DATOS: 'REUNIENDO LECTURAS',
     NO_VALIDADO: 'MODELO EXPERIMENTAL',
@@ -179,7 +178,7 @@ const ejecutarRestaurarNormalidad = async () => {
     isRestoringNormality.value = true
     await cubaService.restaurarNormalidad(selectedCubaId.value)
     await cargarDatosCuba(selectedCubaId.value, rangoToHoras(activeTimeRange.value))
-    iaToastMessage.value = 'Cinética saludable restablecida con éxito.'
+    iaToastMessage.value = 'Escenario de evolución normal cargado.'
     setTimeout(() => {
       iaToastMessage.value = ''
     }, 5000)
@@ -371,21 +370,31 @@ const statusLabel = computed(() => {
   }
 })
 
-const alertReason = computed(() => {
-  if (!tieneProcesoActivo.value || !cuba.value) return null
-  const temp = temperaturaActual.value
-  const min = cuba.value.temp_min_perfil
-  const max = cuba.value.temp_max_perfil
-
-  if (temp != null && min != null && max != null) {
-    if (temp > max) {
-      return `Alerta Térmica: La temperatura actual (${temp.toFixed(1)}°C) supera el límite superior óptimo (${max.toFixed(1)}°C). Riesgo de estrés térmico en levaduras.`
-    }
-    if (temp < min) {
-      return `Alerta Térmica: La temperatura actual (${temp.toFixed(1)}°C) se encuentra bajo el límite inferior óptimo (${min.toFixed(1)}°C). Riesgo de parada o aletargamiento.`
-    }
-  }
+const decimal = (value, digits = 1) => value.toLocaleString('es-CL', {
+  minimumFractionDigits: digits, maximumFractionDigits: digits
+})
+const rangoObjetivo = computed(() => {
+  const { temp_min_perfil: min, temp_max_perfil: max } = cuba.value || {}
+  return Number.isFinite(min) && Number.isFinite(max) ? `${min}–${max} °C` : null
+})
+const lecturaSimulada = computed(() => ['v2_simulado', 'simulado_legacy'].includes(cuba.value?.origen_ultima_lectura))
+const desvioTermico = computed(() => {
+  const t = cuba.value?.ultima_temperatura
+  if (!Number.isFinite(t) || !rangoObjetivo.value) return null
+  const { temp_min_perfil: min, temp_max_perfil: max } = cuba.value
+  if (t < min) return `${decimal(min - t)} °C bajo el mínimo`
+  if (t > max) return `${decimal(t - max)} °C sobre el máximo`
   return null
+})
+const alertReason = computed(() => desvioTermico.value
+  ? `Última lectura: ${decimal(cuba.value.ultima_temperatura)} °C · ${desvioTermico.value} del perfil.` : null)
+const tendenciaBrix = computed(() => {
+  const p = prediccionML.value
+  if (!Number.isFinite(p.pendiente_brix_ventana)) return null
+  const slope = Number(p.pendiente_brix_ventana.toFixed(3))
+  const direction = slope < 0 ? 'En descenso' : slope > 0 ? 'En ascenso' : 'Sin cambio apreciable'
+  const unit = p.pendiente_unidad === 'hora' ? '°Bx/h en las últimas 6 h' : '°Bx por muestra'
+  return `${direction} · ${decimal(slope, 3)} ${unit}`
 })
 
 // Tendencia térmica dinámica calculada a partir de las últimas lecturas
@@ -807,6 +816,12 @@ async function refrescarDatosEnVivo() {
     // Actualiza Chart.js con la nueva lectura sin parpadeo de animación
     actualizarGraficoEnInstancia(historicoData, 'none')
   } catch (err) {
+    if (request === dataGeneration && id === selectedCubaId.value && cuba.value?.prediccion_ml) {
+      cuba.value = { ...cuba.value, prediccion_ml: {
+        ...cuba.value.prediccion_ml, riesgo_pct: null, riesgo_instantaneo_pct: null,
+        alerta_ia: false, estado_ia: 'ERROR', mensaje: 'No se pudo actualizar la estimación.'
+      } }
+    }
     console.warn('Fallo silencioso en polling de telemetría de cuba:', err)
   } finally { polling = false }
 }
@@ -1305,12 +1320,7 @@ onBeforeUnmount(() => {
           <span v-else class="metric-subtext">Sin lecturas registradas</span>
 
           <span class="metric-subtext">
-            Banda óptima:
-            {{
-              cuba?.temp_min_perfil !== null && cuba?.temp_min_perfil !== undefined
-                ? `${cuba.temp_min_perfil}°C a ${cuba.temp_max_perfil}°C`
-                : 'Sin banda registrada'
-            }}
+            Rango objetivo del perfil · {{ rangoObjetivo || 'Sin configurar' }}
           </span>
         </div>
       </div>
@@ -1362,7 +1372,7 @@ onBeforeUnmount(() => {
 
     <nav class="detail-index" aria-label="Secciones de la ficha">
       <a href="#curvas">Curvas de fermentación</a>
-      <a v-if="tieneProcesoActivo" href="#riesgo-parada">Riesgo de parada</a>
+      <a v-if="tieneProcesoActivo" href="#riesgo-parada">Estado de la cuba</a>
       <a href="#eventos">Lecturas y alertas</a>
     </nav>
     <!-- Gráficos de Telemetría Chart.js -->
@@ -1488,12 +1498,24 @@ onBeforeUnmount(() => {
     <!-- SECCIÓN PREDICCIÓN IA: Detección Temprana de Parada de Fermentación (Machine Learning) -->
     <KineticsPanel v-if="cuba?.proceso_activo_id" :key="`kinetics-${cuba.proceso_activo_id}`" :process-id="cuba.proceso_activo_id" />
 
-    <section v-if="tieneProcesoActivo" class="ml-summary" id="riesgo-parada" aria-label="Estimación experimental de riesgo">
+    <section v-if="tieneProcesoActivo" class="ml-summary" id="riesgo-parada" aria-labelledby="estado-cuba-titulo">
       <div class="ml-copy">
-        <span class="ml-eyebrow">SIMULACIÓN · MACHINE LEARNING</span>
-        <h2>Riesgo de parada <span class="ml-state">{{ estadoLabel }}</span></h2>
-        <p>{{ prediccionML.mensaje }}</p>
-        <details v-if="prediccionML.metodo === 'legacy_experimental'" class="ml-demo">
+        <h2 id="estado-cuba-titulo">Estado de la cuba</h2>
+        <dl class="process-signals">
+          <div>
+            <dt>Última temperatura</dt>
+            <dd>{{ Number.isFinite(cuba?.ultima_temperatura) ? decimal(cuba.ultima_temperatura) + ' °C' : 'Sin lectura' }}
+              <strong v-if="desvioTermico" class="thermal-deviation"> · {{ desvioTermico }}</strong>
+              <span v-else-if="rangoObjetivo && Number.isFinite(cuba?.ultima_temperatura)"> · Dentro del rango</span>
+            </dd>
+            <dd class="profile-note">Rango objetivo del perfil · {{ rangoObjetivo || 'Sin configurar' }}<template v-if="cuba?.nombre_perfil_aplicado"> · {{ cuba.nombre_perfil_aplicado }}</template><template v-if="lecturaSimulada"> · Aplicado a esta simulación</template></dd>
+          </div>
+          <div>
+            <dt>Tendencia de °Brix aparente</dt>
+            <dd>{{ tendenciaBrix || 'Datos insuficientes para calcular la tendencia' }}</dd>
+          </div>
+        </dl>
+        <details v-if="prediccionML.metodo === 'legacy_experimental' && cuba?.origen_ultima_lectura !== 'v2_fisico'" class="ml-demo">
           <summary>Escenarios de demostración</summary>
           <div class="ml-actions">
             <button :disabled="isSimulatingAnomaly || isRestoringNormality" @click="ejecutarSimularAnomalia">{{ isSimulatingAnomaly ? 'Cargando…' : 'Cargar desviación' }}</button>
@@ -1502,12 +1524,17 @@ onBeforeUnmount(() => {
         </details>
         <p v-if="iaToastMessage" role="status">{{ iaToastMessage }}</p>
       </div>
-      <div v-if="prediccionML.riesgo_pct != null" class="ml-value" :style="{ color: iaGaugeColor }">
-        <strong>{{ prediccionML.riesgo_pct.toFixed(1) }}<small>%</small></strong>
-        <span>Estimación experimental</span>
-        <span v-if="prediccionML.riesgo_instantaneo_pct != null">Instantánea: {{ prediccionML.riesgo_instantaneo_pct.toFixed(1) }} %</span>
+      <div class="ml-value">
+        <h3>Riesgo de parada</h3>
+        <template v-if="prediccionML.riesgo_pct != null">
+          <span>{{ prediccionML.metodo === 'temporal_experimental' ? 'Inicio de una parada entre 2 y 12 h' : 'Clasificación de la ventana actual' }}</span>
+          <strong :style="{ color: iaGaugeColor }">{{ decimal(prediccionML.riesgo_pct) }}<small> %</small></strong>
+          <span>{{ estadoLabel }} · Experimental</span>
+          <span v-if="prediccionML.ultima_muestra_ml">Última muestra · {{ new Date(prediccionML.ultima_muestra_ml).toLocaleString('es-CL') }}</span>
+          <span v-if="prediccionML.riesgo_instantaneo_pct != null">Instantánea · {{ decimal(prediccionML.riesgo_instantaneo_pct) }} %</span>
+        </template>
+        <p v-else>{{ prediccionML.mensaje }}</p>
       </div>
-      <span v-else class="ml-wait">{{ sinModeloValidado ? 'Sin modelo aplicable' : 'Esperando evaluación' }}</span>
     </section>
 
     <details v-if="cuba?.proceso_activo_id" class="process-tools" @toggle="toggleProcessTools">
@@ -3092,7 +3119,14 @@ onBeforeUnmount(() => {
 }
 
 .ml-summary { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 24px; border: 1px solid #653747; border-radius: 16px; background: #38202b; color: #f4e9ed; }
-.ml-copy { flex: 1; } .ml-eyebrow { color: #d0aeb9; font-size: 10px; font-weight: 700; letter-spacing: .13em; }
+.ml-copy { flex: 1; min-width: 0; }
+.process-signals { margin: 14px 0 0; display: grid; gap: 14px; }
+.process-signals dt, .ml-value h3 { font-size: 13px; font-weight: 650; margin: 0; }
+.process-signals dd { margin: 4px 0 0; font-variant-numeric: tabular-nums; }
+.process-signals .profile-note { color: #d8c3ca; font-size: 12px; }
+.thermal-deviation { color: #f7cf9d; }
+.ml-value { max-width: 30ch; }
+ .ml-eyebrow { color: #d0aeb9; font-size: 10px; font-weight: 700; letter-spacing: .13em; }
 .ml-summary h2 { font-size: 19px; margin: 8px 0; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 .ml-state { font-size: 10px; padding: 5px 9px; border: 1px solid #805364; border-radius: 20px; color: #e2c7d0; }
 .ml-summary p { font-size: 13px; color: #d8c3ca; line-height: 1.6; margin: 6px 0; }

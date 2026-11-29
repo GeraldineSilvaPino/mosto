@@ -115,7 +115,7 @@ function prediccionTexto(pred) {
   const riesgo = numero(pred.riesgo_pct)
   switch (pred.estado_ia) {
     case 'CRITICO': case 'ADVERTENCIA': case 'NORMAL':
-      return riesgo == null ? 'Riesgo pendiente' : 'Riesgo estimado de parada · ' + Math.round(riesgo) + '%'
+      return riesgo == null ? 'Riesgo pendiente' : 'Riesgo estimado de parada · ' + riesgo.toLocaleString('es-CL', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' %'
     case 'NO_VALIDADO': return 'Sin modelo validado'
     case 'FINALIZADA': return 'Brix en tramo final'
     default: return 'Modelo en calibración'
@@ -150,7 +150,7 @@ onBeforeUnmount(() => clearInterval(pollInterval))
       <ListFilter :size="17" aria-hidden="true" />
       <select v-model="variety" aria-label="Cepa"><option value="">Todas las cepas</option><option v-for="v in variedades" :key="v">{{ v }}</option></select>
       <select v-model="status" aria-label="Estado"><option value="">Todos los estados</option><option v-for="(e, key) in estados" :key="key" :value="key">{{ e.label }}</option></select>
-      <button type="button" role="switch" :aria-checked="onlyRisk" class="risk-switch" @click="onlyRisk = !onlyRisk"><span class="switch-track"></span>Solo en riesgo</button>
+      <button type="button" role="switch" :aria-checked="onlyRisk" class="risk-switch" @click="onlyRisk = !onlyRisk"><span class="switch-track"></span>Fuera del rango térmico</button>
       <button v-if="filtrosActivos" type="button" class="clear" @click="limpiarFiltros">Limpiar filtros</button>
       <span v-if="query" class="query">Búsqueda · {{ query }}</span>
     </div>
@@ -165,7 +165,7 @@ onBeforeUnmount(() => clearInterval(pollInterval))
       <section v-if="activeTab === 'overview'" class="overview">
         <div v-if="seleccion.length" class="priority-row">
           <section class="risk-panel" aria-labelledby="risk-title">
-            <div class="section-head"><h2 id="risk-title">Cubas en riesgo</h2><span class="count">{{ riesgos.length }}</span></div>
+            <div class="section-head"><h2 id="risk-title">Cubas fuera del rango térmico</h2><span class="count">{{ riesgos.length }}</span></div>
             <ul v-if="riesgos.length" class="risk-list">
               <li v-for="c in riesgos" :key="c.id"><RouterLink :to="'/cubas/' + c.id" class="risk-link">
                 <div class="risk-line"><strong>{{ c.codigo }}</strong><span class="state" :class="c.estado">{{ c.estadoLabel }}</span></div>
