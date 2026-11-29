@@ -19,7 +19,7 @@ x-api: &api
 services:
   simulator:
     build: ./backend
-    command: python -u -m scripts.simulate_v2 --manifest /fleet/fleet.json --env-file /fleet/device-keys.env --state /state/emitter.sqlite --batch 1
+    command: python -u -m scripts.simulate_v2 --manifest /fleet/fleet.json --env-file /fleet/device-keys.env --state /state/emitter.sqlite --batch 100 --recover-history
     restart: on-failure:5
     volumes:
       - type: bind

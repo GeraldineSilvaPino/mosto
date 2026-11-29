@@ -146,6 +146,7 @@ def _mapear_cuba_out(
 ) -> CubaOut:
     """Helper para transformar la entidad Cuba y sus relaciones al DTO CubaOut."""
     variedad = None
+    nombre_perfil = None
     temp_min = None
     temp_max = None
     dia_ferm = None
@@ -153,6 +154,7 @@ def _mapear_cuba_out(
     if proceso_activo:
         if proceso_activo.perfil:
             applied = ajuste.configuracion if ajuste else effective_profile(proceso_activo, proceso_activo.perfil)
+            nombre_perfil = applied.get("nomb_perfil")
             temp_min = applied.get("temp_min")
             temp_max = applied.get("temp_max")
             if proceso_activo.perfil.cepa:
@@ -183,6 +185,8 @@ def _mapear_cuba_out(
         volumen_actual_lts=float(proceso_activo.volumen_litros) if proceso_activo and proceso_activo.volumen_litros else None,
         dia_fermentacion=dia_ferm,
         dias_estimados=14,
+        nombre_perfil_aplicado=nombre_perfil,
+        origen_ultima_lectura=ultima_lectura.origen_dato if ultima_lectura else None,
         temp_min_perfil=temp_min,
         temp_max_perfil=temp_max,
         

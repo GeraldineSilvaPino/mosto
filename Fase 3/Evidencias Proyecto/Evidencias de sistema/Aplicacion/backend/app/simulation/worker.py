@@ -139,12 +139,17 @@ class LocalHTTP:
     def __call__(self, payload, token):
         return self._request("POST", "/api/v2/telemetria", token, payload)
 
+    def restore_history(self, packets, token):
+        return self._request("POST", "/api/v2/telemetria/historial-simulado", token, packets)
+
     def verify(self, config, token):
         return self._request("GET", f"/api/v2/telemetria/configuracion/{config.device_id}/{config.calibration_id}", token)
 
 
 class Worker:
-    def __init__(self, fleet, state_path, sender=None, keys=None, retry_blocked=False):
+    def __init__(self, fleet, state_path, sender=None, keys=None, retry_blocked=False, recover_history=False):
+        self.recover_history = recover_history
+        self.live_sequences = {}
         self.fleet = fleet
         self.sender = sender or LocalHTTP(fleet.base_url)
         self.keys = keys if keys is not None else os.environ
@@ -236,11 +241,7 @@ class Worker:
                 delay = sum(f.delay_seconds for f in config.emitter_faults.events
                             if f.kind == "delivery_delay" and f.start_sequence <= index < f.end_sequence) if config.emitter_faults else 0
                 available = clock.delivery_at(observed, delay) if delay else clock.real_at(available)
-            body = dict(schema_version=2, device_id=config.device_id, boot_id=ident,
-                        sequence=index, observed_at=observed.isoformat(), calibration_id=config.calibration_id,
-                        temperature_c=temperature, brix_apparent=brix)
-            if config.initial_ph is not None:
-                body["ph"] = self.trajectories[config.device_id].ph(index, config.initial_ph)
+            body = self._packet(config, ident, index, observed, temperature, brix)
             with self.db:
                 self.db.execute("""INSERT INTO outbox(run_id,sequence,payload,truth,available_at,disposition)
                                    VALUES (?,?,?,?,?,?)""", (ident, index, canonical_json(body),
@@ -248,6 +249,50 @@ class Worker:
                 self.db.execute("UPDATE runs SET generated_sequence=? WHERE run_id=?", (index + 1, ident))
             self.progressed = True
             index += 1
+
+    def _packet(self, config, ident, index, observed, temperature, brix):
+        body = dict(schema_version=2, device_id=config.device_id, boot_id=ident, sequence=index,
+                    observed_at=observed.isoformat(), calibration_id=config.calibration_id,
+                    temperature_c=temperature, brix_apparent=brix)
+        if config.initial_ph is not None:
+            body["ph"] = self.trajectories[config.device_id].ph(index, config.initial_ph)
+        return body
+
+    def _restore_late(self, config, ident, now, token, state, latest, limit):
+        # Publish the latest due observation normally. Late history must never reopen older alerts.
+        spec = config.simulation
+        if self.live_sequences.get(ident) != latest:
+            observed = spec.process_start + timedelta(seconds=latest * spec.cadence_seconds)
+            temp, brix, *_ = emission(self.trajectories[config.device_id], latest)
+            body = self._packet(config, ident, latest, observed, temp, brix)
+            code, receipt = self.sender(body, token)
+            if code not in (200, 201) or not self._valid_receipt(receipt, body, spec.process_id):
+                self._fail(ident, now, state["failures"], f"live_receipt_{code}",
+                           permanent=code not in (0, 200, 201, 408, 425, 429) and code < 500)
+                return 0
+            self.live_sequences[ident] = latest
+        first = state["next_sequence"]
+        rows = self.db.execute("""SELECT sequence,payload FROM outbox WHERE run_id=? AND
+            sequence>=? AND sequence<? AND disposition='pending' ORDER BY sequence LIMIT ?""",
+            (ident, first, latest, limit)).fetchall()
+        if not rows or any(row["sequence"] != first+i for i, row in enumerate(rows)):
+            raise ValueError("Inconsistent synthetic history outbox")
+        code, ack = self.sender.restore_history([json.loads(row["payload"]) for row in rows], token)
+        ids = ack.get("message_ids") if isinstance(ack, dict) else None
+        if not (code == 200 and isinstance(ids, list) and len(ids) == len(rows)
+                and all(type(i) is int and i > 0 for i in ids) and len(set(ids)) == len(ids)
+                and ack.get("device_id") == config.device_id and ack.get("boot_id") == ident
+                and ack.get("process_id") == spec.process_id and ack.get("first_sequence") == first):
+            self._fail(ident, now, state["failures"], f"history_receipt_{code}",
+                       permanent=code not in (0, 408, 425, 429) and code < 500)
+            return 0
+        with self.db:
+            self.db.executemany("UPDATE outbox SET receipt_id=?, disposition='delivered' WHERE run_id=? AND sequence=?",
+                                [(pk, ident, row["sequence"]) for pk, row in zip(ids, rows)])
+            self.db.execute("UPDATE runs SET next_sequence=?,failures=0,retry_after=NULL,last_error=NULL WHERE run_id=?",
+                            (first+len(rows), ident))
+        self.progressed = True
+        return len(rows)
 
     def tick(self, now=None, max_per_device=12):
         now = now or datetime.now(timezone.utc)
@@ -286,6 +331,13 @@ class Worker:
                 self.verified.add(ident)
             # Sampling is independent from POST acknowledgement/backoff after preflight.
             self._generate(config, now, max_per_device)
+            if self.recover_history and not config.simulation_clock and not config.emitter_faults:
+                latest = min(int((now - spec.process_start).total_seconds() // spec.cadence_seconds),
+                             spec.duration_hours * 12)
+                if latest - state["next_sequence"] >= 3:
+                    if not state["retry_after"] or datetime.fromisoformat(state["retry_after"]) <= now:
+                        delivered += self._restore_late(config, ident, now, token, state, latest, max_per_device)
+                    continue
             clock = config.simulation_clock
             pause = outage_until(spec, config.emitter_faults, clock.simulated_at(now) if clock else now)
             if pause and clock:

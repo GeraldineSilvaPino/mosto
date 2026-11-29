@@ -1,5 +1,6 @@
 """Device-key HTTP ingress; JWT and shared demo keys do not authorize ingestion."""
-from fastapi import APIRouter, Depends, Header, Response
+from typing import Annotated
+from fastapi import APIRouter, Body, Depends, Header, Response
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -36,6 +37,14 @@ def receive(payload: TelemetryV2, response: Response,
     response.status_code = 200 if result.duplicate else 201
     response.headers["Cache-Control"] = "no-store"
     return result
+
+
+@ingest_router.post("/historial-simulado")
+def simulated_history(packets: Annotated[list[TelemetryV2], Body(min_length=1, max_length=100)],
+                      device_key: str | None = Header(default=None, alias="X-Mosto-Device-Key"),
+                      db: Session = Depends(get_db)):
+    from app.services.simulation_history import restore_history
+    return restore_history(db, packets, device_key)
 
 
 @audit_router.get("/{message_id}", response_model=TelemetryAccepted)

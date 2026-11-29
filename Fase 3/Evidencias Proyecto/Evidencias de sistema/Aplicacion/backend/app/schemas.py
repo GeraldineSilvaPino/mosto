@@ -92,6 +92,7 @@ class LecturaOut(BaseModel):
 class MLPredictionOut(BaseModel):
     """Predicción de Machine Learning para parada temprana de fermentación."""
     riesgo_pct: Optional[float] = Field(..., example=85.4, description="Riesgo estimado; null cuando no hay modelo aplicable")
+    ultima_muestra_ml: Optional[datetime] = None
     metodo: str = "legacy_experimental"
     pendiente_unidad: str = "muestra"
     riesgo_instantaneo_pct: Optional[float] = None
@@ -114,6 +115,8 @@ class CubaOut(BaseModel):
     estado_operativo: str
     
     # Proceso de fermentación activo
+    nombre_perfil_aplicado: Optional[str] = None
+    origen_ultima_lectura: Optional[str] = None
     perfil_activo_id: Optional[int] = None
     proceso_activo_id: Optional[int] = None
     variedad: Optional[str] = None

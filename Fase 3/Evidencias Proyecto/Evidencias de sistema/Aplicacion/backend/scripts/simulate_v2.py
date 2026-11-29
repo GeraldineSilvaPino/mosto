@@ -16,6 +16,7 @@ def main():
     parser.add_argument("--env-file", type=Path)
     parser.add_argument("--once", action="store_true", help="One bounded sweep, then exit")
     parser.add_argument("--drain", action="store_true", help="Backfill due samples until caught up or blocked, then exit")
+    parser.add_argument("--recover-history", action="store_true", help="Publish live samples before restoring late synthetic history in batches")
     parser.add_argument("--retry-blocked", action="store_true", help="Retry after explicitly fixing a key/process/configuration problem")
     parser.add_argument("--batch", type=int, default=12, choices=range(1, 101), metavar="1..100")
     args = parser.parse_args()
@@ -26,7 +27,7 @@ def main():
     signal.signal(signal.SIGINT, lambda *_: stopped.set())
     signal.signal(signal.SIGTERM, lambda *_: stopped.set())
     with exclusive_state(args.state):
-        worker = Worker(fleet, args.state, retry_blocked=args.retry_blocked)
+        worker = Worker(fleet, args.state, retry_blocked=args.retry_blocked, recover_history=args.recover_history)
         try:
             previous = None
             while not stopped.is_set():

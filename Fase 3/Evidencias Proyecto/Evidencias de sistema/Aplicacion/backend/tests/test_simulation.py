@@ -81,7 +81,16 @@ class APISender:
     def __init__(self, client):
         self.client = client
         self.drop_next_response = False
+        self.drop_history_ack = False
         self.sent = []
+
+    def restore_history(self, packets, token):
+        response = self.client.post("/api/v2/telemetria/historial-simulado", json=packets,
+                                    headers={"X-Mosto-Device-Key": token})
+        if self.drop_history_ack:
+            self.drop_history_ack = False
+            return 0, {}
+        return response.status_code, response.json()
 
     def verify(self, config, token):
         response = self.client.get(f"/api/v2/telemetria/configuracion/{config.device_id}/{config.calibration_id}",
@@ -353,3 +362,84 @@ def test_empty_history_does_not_fall_back_to_measurements_outside_requested_wind
                                  timestamp=now - timedelta(hours=25), temp_mosto=22, brix=20))
         db.commit()
     assert client.get("/api/cubas/2/historico?rango_horas=24").json()["total_muestras"] == 0
+
+
+def test_recover_history_after_lost_ack_and_restart(client, fleet, tmp_path):
+    config, keys = fleet
+    device = config.devices[1].model_copy(update={"first_sequence": 300})
+    config = config.model_copy(update={"devices": [device]})
+    sender = APISender(client)
+    now = device.simulation.process_start + timedelta(hours=50)
+    path = tmp_path / "recover.sqlite"
+    sender.drop_history_ack = True
+    worker = Worker(config, path, sender, keys, recover_history=True)
+    try:
+        assert worker.tick(now, max_per_device=100) == 0
+        assert worker.statuses()[0]["next_sequence"] == 300
+    finally:
+        worker.close()
+    resumed = Worker(config, path, sender, keys, recover_history=True)
+    try:
+        for _ in range(4):
+            resumed.tick(now + timedelta(seconds=4), max_per_device=100)
+        assert resumed.statuses()[0]["next_sequence"] == 601
+        with SessionLocal() as db:
+            assert db.query(m.MensajeTelemetria).count() == 301
+            assert db.query(m.LecturaTelemetria).count() == 301
+        assert client.get("/api/cubas/2/ml-prediction").json()["riesgo_pct"] is not None
+    finally:
+        resumed.close()
+
+def test_history_requires_newer_receipt_and_rejects_conflicting_retry(client, fleet, tmp_path):
+    config, keys = one_device(fleet)
+    device = config.devices[0]
+    headers = {"X-Mosto-Device-Key": keys[device.key_env]}
+    sender = APISender(client)
+    worker = Worker(config, tmp_path / "history.sqlite", sender, keys)
+    try:
+        assert worker.tick(max_per_device=2) == 2
+    finally:
+        worker.close()
+    first, second = sender.sent
+    path = "/api/v2/telemetria/historial-simulado"
+    assert client.post(path, json=[first]).status_code == 401
+    assert client.post(path, json=[second], headers=headers).status_code == 409
+    assert client.post(path, json=[first, first], headers=headers).status_code == 422
+    original = client.post(path, json=[first], headers=headers)
+    assert original.status_code == 200
+    assert client.post(path, json=[{**first, "ph": 3.4}], headers=headers).status_code == 409
+    with SessionLocal() as db:
+        assert db.query(m.MensajeTelemetria).count() == 2
+        assert db.query(m.LecturaTelemetria).count() == 2
+
+
+def test_winery_cold_start_and_restart_show_five_scores(client, tmp_path):
+    from app.demo_seed import seed_demo
+    from app.simulation.winery import create_winery_fleet
+
+    with SessionLocal() as db:
+        seed_demo(db, "test-only-password-2026", tank_count=0, quick_logins=False)
+        fleet, keys = create_winery_fleet(
+            db, db.query(m.Bodega).one(), db.query(m.PerfilFermentacion).one(),
+            db.query(m.TipoMaterialCuba).first(), db.query(m.ModeloDispositivo).first(),
+            db.query(m.Usuario).one())
+        db.commit()
+
+    now = datetime.now(timezone.utc)
+    path = tmp_path / "winery.sqlite"
+    for attempt in range(2):
+        worker = Worker(fleet, path, APISender(client), keys, recover_history=True)
+        try:
+            delivered = sum(worker.tick(now, max_per_device=100) for _ in range(4))
+            assert delivered == (301 * 5 if attempt == 0 else 0)
+        finally:
+            worker.close()
+        response = client.get("/api/cubas")
+        assert response.status_code == 200
+        tanks = {tank["codigo_cuba"]: tank for tank in response.json()}
+        assert tanks["REAL-06"]["prediccion_ml"] is None
+        for index in range(1, 6):
+            prediction = tanks[f"SIM-{index:02}"]["prediccion_ml"]
+            assert prediction["metodo"] == "temporal_experimental"
+            assert 0 <= prediction["riesgo_pct"] <= 100
+            assert prediction["ultima_muestra_ml"] is not None

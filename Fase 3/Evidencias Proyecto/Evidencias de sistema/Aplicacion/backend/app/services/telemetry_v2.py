@@ -120,13 +120,18 @@ def _validate_trajectory_sample(spec, payload):
         raise HTTPException(422, "La medición no coincide con la secuencia y el reloj de la simulación")
 
 
-def ingest(db, payload, token):
-    received_at = utc_now()
-    device, credential = authenticate_device(db, token, payload.device_id, received_at)
+def payload_identity(payload):
     raw = payload.model_dump(mode="json")
     if payload.ph is None:
         raw.pop("ph")  # Preserve hashes and retries of packets created before pH support.
     digest = hashlib.sha256(json.dumps(raw, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+    return raw, digest
+
+
+def ingest(db, payload, token):
+    received_at = utc_now()
+    device, credential = authenticate_device(db, token, payload.device_id, received_at)
+    raw, digest = payload_identity(payload)
     previous = _existing(db, payload, digest)
     if previous is not None:
         # Replays return the original receipt, even if process/calibration later changed.
