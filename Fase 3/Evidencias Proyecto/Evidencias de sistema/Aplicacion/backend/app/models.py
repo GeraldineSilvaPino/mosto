@@ -9,6 +9,7 @@ from sqlalchemy import (
     Float, Numeric, Boolean, DateTime, ForeignKey, Text,
     CheckConstraint, UniqueConstraint, Index, func, text, Uuid, JSON
 )
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import relationship
 from .db_base import Base
 
@@ -149,7 +150,7 @@ class ProcesoFermentacion(Base):
         CheckConstraint("estado IN ('en_proceso', 'finalizada', 'detenida', 'cancelada')", name="ck_proceso_estado"),
         CheckConstraint("fecha_real_fin IS NULL OR fecha_real_fin > fecha_inicio", name="ck_proceso_fechas"),
         CheckConstraint("volumen_litros IS NULL OR volumen_litros > 0", name="ck_proceso_volumen"),
-        Index("idx_cuba_proceso_activo_unico", "cuba_id", unique=True, postgresql_where=text("estado IN ('en_proceso', 'detenida')"), sqlite_where=text("estado IN ('en_proceso', 'detenida')")),
+        Index("idx_cuba_proceso_activo_unico", "cuba_id", unique=True, postgresql_where=text("estado IN ('en_proceso', 'detenida') AND fecha_real_fin IS NULL"), sqlite_where=text("estado IN ('en_proceso', 'detenida') AND fecha_real_fin IS NULL")),
     )
 
 
@@ -161,6 +162,18 @@ class ProcesoFermentacion(Base):
     brix_inicial = Column(Numeric(5, 2), nullable=True)
     brix_objetivo = Column(Numeric(5, 2), nullable=True)
     densidad_inicial_sg = Column(Numeric(6, 4), nullable=True)
+    densidad_cierre = Column(Numeric(6, 4), nullable=True)
+    brix_final = Column(Numeric(5, 2), nullable=True)
+    motivo_cierre = Column(Text, nullable=True)
+
+    @hybrid_property
+    def abierto(self):
+        return self.estado in ("en_proceso", "detenida") and self.fecha_real_fin is None
+
+    @abierto.expression
+    def abierto(cls):
+        return cls.estado.in_(("en_proceso", "detenida")) & cls.fecha_real_fin.is_(None)
+
     estado = Column(String(50), default="en_proceso", nullable=False) # 'en_proceso', 'finalizada', 'detenida', 'cancelada'
     fecha_inicio = Column(DateTime(timezone=True), default=datetime.utcnow)
     fecha_estimada_fin = Column(DateTime(timezone=True), nullable=True)

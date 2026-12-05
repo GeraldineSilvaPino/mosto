@@ -104,7 +104,7 @@ def _mapear_proceso_out(p: ProcesoFermentacion, ultima_densidad) -> ProcesoOut:
     """Helper para transformar la entidad ProcesoFermentacion al DTO ProcesoOut."""
     dia_ferm = None
     if p.fecha_inicio:
-        delta = (datetime.utcnow().date() - p.fecha_inicio.date()).days
+        delta = ((p.fecha_real_fin or datetime.utcnow()).date() - p.fecha_inicio.date()).days
         dia_ferm = max(1, delta + 1)
 
     cepa_nombre = None
@@ -128,7 +128,8 @@ def _mapear_proceso_out(p: ProcesoFermentacion, ultima_densidad) -> ProcesoOut:
         brix_inicial=float(p.brix_inicial) if p.brix_inicial is not None else None,
         brix_objetivo=float(p.brix_objetivo) if p.brix_objetivo is not None else None,
         densidad_inicial_sg=float(p.densidad_inicial_sg) if p.densidad_inicial_sg is not None else None,
-        densidad_final_sg=densidad_final,
+        densidad_final_sg=p.densidad_cierre if p.densidad_cierre is not None else densidad_final,
+        motivo_cierre=p.motivo_cierre, brix_final=p.brix_final, densidad_cierre=p.densidad_cierre,
         estado=p.estado,
         fecha_inicio=aware(p.fecha_inicio) if p.fecha_inicio else None,
         fecha_estimada_fin=aware(p.fecha_estimada_fin) if p.fecha_estimada_fin else None,
@@ -164,7 +165,7 @@ def pagina_procesos(response: Response, cuba_id: int | None = Query(None, gt=0),
         if db.query(Cuba.id).filter_by(id=cuba_id).first() is None:
             raise HTTPException(404, 'Cuba inexistente o fuera del ámbito autorizado')
         query = query.filter(ProcesoFermentacion.cuba_id == cuba_id)
-    active = ProcesoFermentacion.estado.in_(['en_proceso', 'detenida'])
+    active = ProcesoFermentacion.abierto
     if grupo == 'activos':
         query = query.filter(active)
     elif grupo == 'cerrados':
@@ -206,7 +207,7 @@ def iniciar_proceso(payload: ProcesoIniciarIn, db: Session = Depends(business_db
         db.query(ProcesoFermentacion)
         .filter(
             ProcesoFermentacion.cuba_id == cuba.id,
-            ProcesoFermentacion.estado.in_(["en_proceso", "detenida"])
+            ProcesoFermentacion.abierto
         )
         .first()
     )
@@ -254,8 +255,8 @@ def iniciar_proceso(payload: ProcesoIniciarIn, db: Session = Depends(business_db
         perfil_id=perfil.id if perfil else None,
         perfil_snapshot=dict(frozen_profile),
         volumen_litros=payload.volumen_litros,
-        brix_inicial=payload.brix_inicial or 24.5,
-        brix_objetivo=payload.brix_objetivo or 1.0,
+        brix_inicial=payload.brix_inicial if payload.brix_inicial is not None else 24.5,
+        brix_objetivo=payload.brix_objetivo if payload.brix_objetivo is not None else 1.0,
         densidad_inicial_sg=payload.densidad_inicial_sg or 1.1000,
         estado="en_proceso",
         fecha_inicio=ahora,
@@ -280,7 +281,7 @@ def finalizar_proceso(
 ):
     """
     Finaliza un proceso de fermentación:
-    1. Marca el estado como 'finalizada'.
+    1. Guarda el resultado y las observaciones de cierre.
     2. Registra la fecha real de fin.
     3. Cambia el estado operativo de la cuba a 'disponible'.
     """
@@ -291,21 +292,22 @@ def finalizar_proceso(
     # All process lifecycle writes lock tank first, then re-read the process.
     cuba = db.query(Cuba).filter(Cuba.id == proceso.cuba_id).with_for_update().first()
     db.refresh(proceso)
-    if proceso.estado not in ("en_proceso", "detenida"):
+    if not proceso.abierto:
         raise HTTPException(
             status_code=400,
             detail=f"El proceso se encuentra en estado '{proceso.estado}', no puede ser finalizado nuevamente."
         )
 
-    proceso.estado = "finalizada"
+    cierre = payload or ProcesoFinalizarIn()
+    proceso.estado = cierre.estado
+    proceso.motivo_cierre = cierre.motivo
+    proceso.densidad_cierre = cierre.densidad_final_sg
+    proceso.brix_final = cierre.brix_final
     proceso.fecha_real_fin = datetime.utcnow()
     from app.services.episodes import close_process_conditions
     close_process_conditions(db, proceso, actor_id(db))
 
-    # Liberar la cuba
-    cuba = db.query(Cuba).filter(Cuba.id == proceso.cuba_id).first()
-    if cuba:
-        cuba.estado_operativo = "disponible"
+    cuba.estado_operativo = "disponible"
 
     db.commit()
     db.refresh(proceso)

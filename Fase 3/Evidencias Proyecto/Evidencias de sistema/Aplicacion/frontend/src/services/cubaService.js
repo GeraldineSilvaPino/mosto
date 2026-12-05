@@ -1,6 +1,14 @@
 import apiClient from './api'
 
 export const cubaService = {
+  cambiarEstado(id, estado) {
+    return apiClient.patch('/api/cubas/' + id + '/estado', { estado_operativo: estado }).then(res => res.data)
+  },
+
+  registrarCuba(datos) {
+    return apiClient.post('/api/cubas', datos).then(res => res.data)
+  },
+
   /**
    * Obtiene la lista de todas las cubas con telemetría en tiempo real.
    * Se incluye query param `_t` para evitar almacenamiento en caché HTTP del navegador.

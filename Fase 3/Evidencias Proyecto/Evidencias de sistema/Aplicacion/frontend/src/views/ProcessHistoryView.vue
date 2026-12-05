@@ -10,8 +10,9 @@ const route = useRoute(), router = useRouter()
 const processes = ref([]), process = ref(null), error = ref(''), listError = ref(''), busy = ref(false)
 const revision = ref(0)
 const filter = ref('todos'), selected = computed(() => String(route.params.id || ''))
+const abierto = p => ['en_proceso', 'detenida'].includes(p.estado) && !p.fecha_real_fin
 const choices = computed(() => processes.value.filter(p => filter.value === 'todos' ||
-  (filter.value === 'cerrados' ? !['en_proceso', 'detenida'].includes(p.estado) : ['en_proceso', 'detenida'].includes(p.estado))))
+  (filter.value === 'cerrados' ? !abierto(p) : abierto(p))))
 const date = value => value ? new Date(value).toLocaleString('es-CL') : 'Sin registro'
 const detail = err => typeof err.response?.data?.detail === 'string' ? err.response.data.detail : (err.message || 'No se pudo consultar. Reintenta.')
 let generation = 0, controller, listController
@@ -64,6 +65,9 @@ onBeforeUnmount(() => { generation++; controller?.abort(); listController?.abort
         <h2>{{ process.codigo_cuba }} · proceso #{{ process.id }}</h2>
         <p>Estado actual: {{ process.estado }} · Inicio: {{ date(process.fecha_inicio) }} · {{ process.fecha_real_fin ? `Cierre: ${date(process.fecha_real_fin)}` : 'En curso' }}</p>
         <p>Perfil: {{ process.perfil_nombre || 'Sin perfil registrado' }} <span v-if="process.volumen_litros != null">· Volumen: {{ process.volumen_litros }} L</span></p>
+        <p v-if="process.densidad_cierre != null">Densidad medida al cierre: {{ process.densidad_cierre }} SG</p>
+        <p v-if="process.brix_final != null">°Brix al cierre: {{ process.brix_final }}</p>
+        <p v-if="process.motivo_cierre">Observaciones de cierre: {{ process.motivo_cierre }}</p>
         <RouterLink :to="`/cubas/${process.cuba_id}`">Ver estado actual de la cuba</RouterLink>
       </section>
       <CurveComparisonPanel :key="`curves-${process.id}-${revision}`" :process-id="process.id" />

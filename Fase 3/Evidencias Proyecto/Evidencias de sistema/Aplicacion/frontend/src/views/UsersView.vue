@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { ChevronDown, ChevronRight, Search, UserPlus, X } from 'lucide-vue-next'
+import masterService from '../services/masterService'
 import userService from '../services/userService'
 import authService from '../services/authService'
 
@@ -55,8 +56,25 @@ const blankForm = () => ({ name: '', email: '', password: '', role: 'operador' }
 const form = ref(blankForm())
 const busy = ref(false)
 const formError = ref('')
-const title = computed(() => mode.value === 'create' ? 'Crear usuario' : mode.value === 'password' ? 'Restablecer contraseña' : mode.value === 'status'
-  ? (person.value?.active ? 'Suspender cuenta' : 'Reactivar cuenta') : person.value?.name)
+const candidates = computed(() => accounts.value.filter(p => !p.memberships?.some(m => m.bodega_id === warehouseId.value)))
+const warehouseForm = ref({})
+const warehouseReady = ref(false)
+const fields = { nombre: 'Nombre de la bodega', direccion: 'Dirección', valle_vitivinicola: 'Valle vitivinícola', comuna: 'Comuna', region: 'Región' }
+const managingWarehouse = computed(() => ['warehouse-create', 'warehouse-edit'].includes(mode.value))
+const titles = { 'warehouse-create': 'Crear bodega', 'warehouse-edit': 'Editar bodega', assign: 'Asignar persona', remove: 'Retirar asignación' }
+const title = computed(() => {
+  if (titles[mode.value]) return titles[mode.value]
+  if (mode.value === 'create') return 'Crear usuario'
+  if (mode.value === 'password') return 'Restablecer contraseña'
+  if (mode.value === 'status') return person.value?.active ? 'Suspender cuenta' : 'Reactivar cuenta'
+  return person.value?.name
+})
+const submitLabels = { create: 'Crear cuenta', member: 'Guardar rol', password: 'Guardar contraseña',
+  assign: 'Confirmar asignación', remove: 'Confirmar retiro', 'warehouse-create': 'Guardar bodega', 'warehouse-edit': 'Guardar bodega' }
+const submitLabel = computed(() => {
+  if (busy.value) return 'Guardando…'
+  return submitLabels[mode.value] || (person.value?.active ? 'Confirmar suspensión' : 'Confirmar reactivación')
+})
 
 async function open(action, row) {
   personId.value = row?.id ?? null
@@ -66,6 +84,17 @@ async function open(action, row) {
   mode.value = action
   await nextTick()
   dialog.value?.showModal()
+  warehouseForm.value = {}
+  warehouseReady.value = action === 'warehouse-create'
+  if (action === 'warehouse-edit') {
+    busy.value = true
+    try {
+      const result = await masterService.fichaBodega(warehouseId.value)
+      warehouseForm.value = Object.fromEntries(Object.keys(fields).map(key => [key, result[key] || '']))
+      warehouseReady.value = true
+    } catch (err) { formError.value = err.message }
+    finally { busy.value = false }
+  }
 }
 function close() {
   if (busy.value) return
@@ -86,6 +115,17 @@ async function save() {
   busy.value = true
   formError.value = ''
   try {
+    if (managingWarehouse.value) {
+      const location = action === 'warehouse-create' ? await masterService.crearBodega(warehouseForm.value)
+        : await masterService.editarBodega(warehouseId.value, warehouseForm.value)
+      busy.value = false
+      close()
+      warehouseId.value = location.id
+      await load()
+      await authService.obtenerUsuarioActual()
+      feedback.value = 'Bodega guardada: ' + location.nombre + '.'
+      return
+    }
     let saved
     if (action === 'create') {
       saved = await userService.crear({ ...form.value, name: form.value.name.trim(), email: form.value.email.trim().toLowerCase(), bodega_id: warehouseId.value })
@@ -93,7 +133,13 @@ async function save() {
       resetFilters()
       feedback.value = 'Cuenta creada para ' + saved.name + '.'
     } else {
-      if (action === 'password') {
+      if (action === 'assign') {
+        saved = await userService.asignarBodega(personId.value, warehouseId.value, form.value.role)
+        feedback.value = saved.name + ' quedó asignado a ' + warehouse.value.nombre + '.'
+      } else if (action === 'remove') {
+        saved = await userService.quitarBodega(personId.value, warehouseId.value)
+        feedback.value = 'Asignación retirada de ' + warehouse.value.nombre + '.'
+      } else if (action === 'password') {
         saved = await userService.restablecerPassword(personId.value, form.value.password)
         feedback.value = 'Contraseña actualizada para ' + saved.name + '.'
       } else if (action === 'member') {
@@ -107,7 +153,7 @@ async function save() {
     }
     busy.value = false
     close()
-    if (saved.id === sessionId) await load()
+    if (saved.id === sessionId) { await authService.obtenerUsuarioActual(); await load() }
   } catch (err) {
     formError.value = err.message || 'No se pudo guardar el cambio. Inténtalo de nuevo.'
   } finally { busy.value = false }
@@ -135,6 +181,11 @@ async function save() {
           </select><ChevronDown :size="16" aria-hidden="true"/></span>
         </div>
       </header>
+      <div class="toolbar">
+        <button class="button" @click="open('warehouse-create')">Crear bodega</button>
+        <button v-if="warehouse" class="button" @click="open('warehouse-edit')">Editar bodega</button>
+        <button v-if="warehouse && candidates.length" class="button" @click="open('assign')">Asignar persona existente</button>
+      </div>
       <template v-if="warehouse">
         <div class="toolbar">
           <label class="search"><Search :size="16" aria-hidden="true"/><input v-model="query" aria-label="Buscar por nombre o correo" type="search" placeholder="Buscar por nombre o correo"/></label>
@@ -166,6 +217,17 @@ async function save() {
           <button class="close" aria-label="Cerrar ficha" :disabled="busy" @click="close"><X :size="18"/></button>
         </header>
         <form v-if="mode" @submit.prevent="save">
+          <template v-if="managingWarehouse">
+            <label v-for="(label, key) in fields" :key="key">{{ label }}
+              <input v-model.trim="warehouseForm[key]" :maxlength="key === 'direccion' ? 200 : 100" required :disabled="busy">
+            </label>
+          </template>
+          <label v-if="mode === 'assign'">Persona
+            <select v-model="personId" aria-label="Persona" required><option disabled :value="null">Selecciona una persona</option>
+              <option v-for="p in candidates" :key="p.id" :value="p.id">{{ p.name }} · {{ p.email }}</option>
+            </select>
+          </label>
+          <p v-if="mode === 'remove'">Se retirará el acceso de {{ person?.name }} a {{ warehouse?.nombre }}.</p>
           <template v-if="mode === 'create'">
             <label>Nombre completo<input v-model.trim="form.name" required minlength="2" autocomplete="off" :disabled="busy"/></label>
             <label>Correo electrónico<input v-model.trim="form.email" type="email" required autocomplete="off" :disabled="busy"/></label>
@@ -179,18 +241,19 @@ async function save() {
             <p>Verifica la identidad de {{ person.name }} y comparte la nueva contraseña por un canal privado.</p>
             <label>Nueva contraseña<input v-model="form.password" type="password" required minlength="12" maxlength="256" autocomplete="new-password" :disabled="busy"/></label>
           </template>
-          <div v-if="mode === 'create' || mode === 'member'" class="field">
+          <div v-if="['create', 'member', 'assign'].includes(mode)" class="field">
             <label for="member-role">Rol en {{ warehouse?.nombre }}</label>
             <select id="member-role" v-model="form.role" :disabled="busy"><option v-for="(label,key) in roles" :key="key" :value="key">{{ label }}</option></select>
           </div>
           <p v-if="mode === 'status'" class="status-copy">{{ person.active ? 'Se suspenderá el acceso de' : 'Se reactivará el acceso de' }} <b>{{ person.name }}</b> en todas sus bodegas.</p>
           <p v-if="formError" role="alert" class="error">{{ formError }}</p>
           <footer>
+            <button v-if="mode === 'member'" type="button" class="text-action" :disabled="busy" @click="switchMode('remove')">Retirar de esta bodega</button>
             <button v-if="mode === 'member'" type="button" class="text-action" :disabled="busy" @click="switchMode('password')">Restablecer contraseña</button>
             <button v-if="mode === 'member'" type="button" class="text-action status-action" :disabled="busy" @click="switchMode('status')">{{ person.active ? 'Suspender cuenta' : 'Reactivar cuenta' }}</button>
             <button class="button" type="button" :disabled="busy" @click="['status', 'password'].includes(mode) ? switchMode('member') : close()">Cancelar</button>
-            <button class="button primary" :disabled="busy || (mode === 'member' && form.role === person?.localRole)">
-              {{ busy ? 'Guardando…' : mode === 'create' ? 'Crear cuenta' : mode === 'member' ? 'Guardar rol' : mode === 'password' ? 'Guardar contraseña' : person?.active ? 'Confirmar suspensión' : 'Confirmar reactivación' }}
+            <button class="button primary" :disabled="busy || (managingWarehouse && !warehouseReady) || (mode === 'member' && form.role === person?.localRole)">
+              {{ submitLabel }}
             </button>
           </footer>
         </form>

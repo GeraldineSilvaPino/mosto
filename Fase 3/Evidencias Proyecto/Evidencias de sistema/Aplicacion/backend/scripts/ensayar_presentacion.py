@@ -41,6 +41,13 @@ def ensayar(carpeta, dist, puerto, password, solo_comprobar, navegador):
             db.query(m.PerfilFermentacion).one(), db.query(m.TipoMaterialCuba).first(),
             db.query(m.ModeloDispositivo).first(), db.query(m.Usuario).one())
 
+    # A separate password keeps the platform role independent of the winery demo logins.
+    clave_plataforma = secrets.token_urlsafe(24) if navegador else os.getenv("MOSTO_ENSAYO_CLAVE_PLATAFORMA")
+    if clave_plataforma:
+        from scripts.crear_admin_plataforma import crear
+        with SessionLocal() as db:
+            crear(db, "Administración de ensayo", "plataforma@example.invalid", clave_plataforma)
+
     async def frontend(request):
         return FileResponse(dist / "index.html")
 
@@ -88,7 +95,8 @@ def ensayar(carpeta, dist, puerto, password, solo_comprobar, navegador):
                     if navegador:
                         script = dist.parent / "tests" / "recorrido_mvp.py"
                         subprocess.run([os.getenv("MOSTO_PYTHON_NAVEGADOR", sys.executable), str(script), url],
-                                       env={**os.environ, "MOSTO_ENSAYO_PASSWORD": password}, check=True)
+                                       env={**os.environ, "MOSTO_ENSAYO_PASSWORD": password,
+                                            "MOSTO_ENSAYO_CLAVE_PLATAFORMA": clave_plataforma}, check=True)
                     elif not solo_comprobar:
                         print("Ctrl+C finaliza el ensayo y elimina su base temporal.", flush=True)
                         while True:

@@ -121,7 +121,7 @@ def context(process_id: int, db: Session = Depends(db_scope)):
                    if normalize_role(role) in WRITE_ROLES["operations"]]
     return {"responsables": responsible, "usuario_id": actor_id(db),
             "puede_operar": any(row['id'] == actor_id(db) for row in responsible),
-            "proceso_activo": process.estado in {"en_proceso", "detenida"}}
+            "proceso_activo": process.abierto}
 
 
 @router.get("")
@@ -149,7 +149,7 @@ def propose(payload: Proposal, db: Session = Depends(db_scope)):
     if previous:
         check_retry(previous, request)
         return proposal_out(previous)
-    if process.estado not in {"en_proceso", "detenida"}:
+    if not process.abierto:
         raise HTTPException(409, "No se proponen acciones para un proceso finalizado")
     if payload.alerta_id is not None:
         alert = require(db, m.EventoAlerta, payload.alerta_id)
@@ -201,7 +201,7 @@ def followup(ident: int, payload: Followup, db: Session = Depends(db_scope)):
                    "en_seguimiento": {"en_seguimiento", "cerrada"}}
     if payload.estado not in transitions.get(row.estado, set()):
         raise HTTPException(409, "Transición de intervención no permitida")
-    if payload.estado == "ejecutada" and process.estado not in {"en_proceso", "detenida"}:
+    if payload.estado == "ejecutada" and not process.abierto:
         raise HTTPException(409, "No se registra ejecución sobre un proceso finalizado")
     row.estado = payload.estado
     # Explicit increment also records repeated follow-ups in the same state.

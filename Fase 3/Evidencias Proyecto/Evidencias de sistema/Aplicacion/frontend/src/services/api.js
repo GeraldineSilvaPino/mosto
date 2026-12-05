@@ -31,7 +31,7 @@ apiClient.interceptors.request.use(
 apiClient.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
+    if (error.response?.status === 401 || error.response?.headers?.['x-mosto-session'] === 'suspended') {
       // Si el token expiró y no estamos en /login, limpiar sesión
       const isLoginRequest = error.config?.url?.includes('/api/auth/login')
       if (!isLoginRequest) {

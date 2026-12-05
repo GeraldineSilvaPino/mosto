@@ -2,9 +2,10 @@
 Esquemas Pydantic para validación y serialización de datos de la API MOSTO.
 Capa DTO (Data Transfer Objects).
 """
-from typing import Optional, List, Any, Dict
-from datetime import datetime
-from pydantic import BaseModel, Field, model_validator
+from typing import Optional, List, Any, Dict, Literal
+from datetime import date, datetime
+from decimal import Decimal
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 # ==========================================
@@ -106,7 +107,25 @@ class MLPredictionOut(BaseModel):
     turbulencia_brix_std: Optional[float] = Field(None, example=0.03, description="Desviación estándar de °Brix en la ventana")
 
 
+class CubaEstadoIn(BaseModel):
+    estado_operativo: Literal["disponible", "en_uso", "mantencion", "fuera_servicio"]
+
+
+class CubaCreateIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    bodega_id: int = Field(gt=0)
+    codigo_cuba: str = Field(min_length=1, max_length=50)
+    capacidad_lts: Decimal = Field(gt=0, max_digits=10, decimal_places=2)
+    ubicacion_en_bodega: str = Field(min_length=1, max_length=50)
+    material_id: int = Field(gt=0)
+    fecha_instalacion: date
+    estado_operativo: Literal["disponible", "en_uso", "mantencion", "fuera_servicio"] = "disponible"
+
+
 class CubaOut(BaseModel):
+    material_id: Optional[int] = None
+    fecha_instalacion: Optional[date] = None
     bodega_id: Optional[int] = None
     id: int
     codigo_cuba: str
@@ -254,16 +273,20 @@ class ProcesoIniciarIn(BaseModel):
     brix_inicial: Optional[float] = 24.5
     brix_objetivo: Optional[float] = 1.0
     densidad_inicial_sg: Optional[float] = 1.1000
-    dias_estimados: Optional[int] = 14
+    dias_estimados: Optional[int] = Field(14, ge=3, le=45)
 
 
 class ProcesoFinalizarIn(BaseModel):
-    densidad_final_sg: Optional[float] = None
-    brix_final: Optional[float] = None
+    estado: Literal["finalizada", "detenida", "cancelada"] = "finalizada"
+    densidad_final_sg: Optional[Decimal] = Field(None, gt=0, max_digits=6, decimal_places=4)
+    brix_final: Optional[Decimal] = Field(None, ge=0, max_digits=5, decimal_places=2)
     motivo: Optional[str] = None
 
 
 class ProcesoOut(BaseModel):
+    densidad_cierre: Optional[float] = None
+    brix_final: Optional[float] = None
+    motivo_cierre: Optional[str] = None
     id: int
     cuba_id: int
     codigo_cuba: Optional[str] = None
@@ -417,6 +440,7 @@ class MembershipOut(BaseModel):
 
 
 class UserAuthPayload(BaseModel):
+    platform_admin: bool = False
     id: int
     name: str
     email: str

@@ -293,3 +293,93 @@ def test_full_export_includes_resolved_alerts_beyond_view_window(client):
     rows = list(csv.reader(io.StringIO(full.content.decode("utf-8-sig"))))
     assert len(page) == 500
     assert int(full.headers["x-total-rows"]) == len(rows) - 1 >= 505
+
+
+def test_register_tank_in_authorized_warehouse(client, tenants):
+    as_user(client, tenants["member"])
+    payload = dict(bodega_id=1, codigo_cuba="  NUEVA  ", capacidad_lts="250.75",
+                   ubicacion_en_bodega="Norte", material_id=1, fecha_instalacion="2026-05-15",
+                   estado_operativo="mantencion")
+    for warehouse in (tenants["second"]["warehouse"], tenants["foreign"]["warehouse"]):
+        assert client.post("/api/cubas", json=dict(payload, bodega_id=warehouse)).status_code == 404
+    for change in (dict(capacidad_lts=0), dict(capacidad_lts="1.001"), dict(codigo_cuba="   "),
+                   dict(material_id=99999), dict(estado_operativo="otro")):
+        assert client.post("/api/cubas", json={**payload, **change}).status_code == 422
+
+    result = client.post("/api/cubas", json=payload)
+    assert result.status_code == 201, result.text
+    tank = client.get("/api/cubas/" + str(result.json()["id"])).json()
+    assert tank["codigo_cuba"] == "NUEVA"
+    assert tank["capacidad_lts"] == 250.75
+    for field in ("bodega_id", "ubicacion_en_bodega", "material_id", "fecha_instalacion", "estado_operativo"):
+        assert tank[field] == payload[field]
+    assert client.post("/api/cubas", json=payload).status_code == 409
+    as_user(client, 1)
+    assert client.post("/api/cubas", json=dict(payload, bodega_id=tenants["second"]["warehouse"])).status_code == 201
+
+
+@pytest.mark.parametrize("role", ["lector", "enologo"])
+def test_tank_creation_requires_operator_or_admin(client, tenants, role):
+    with SessionLocal() as db:
+        membership = db.query(m.UsuarioBodega).filter_by(usuario_id=tenants["member"], bodega_id=1).one()
+        membership.rol_id = db.query(m.Rol.id).filter_by(codigo=role).scalar()
+        db.commit()
+    as_user(client, tenants["member"])
+    result = client.post("/api/cubas", json=dict(bodega_id=1, codigo_cuba="NUEVA", capacidad_lts=20,
+                         ubicacion_en_bodega="Sur", material_id=1, fecha_instalacion="2026-05-15"))
+    assert result.status_code == 403
+
+
+def test_warehouse_directory_and_membership_lifecycle(client, tenants):
+    location = dict(nombre="Norte", direccion="Ruta 10", comuna="Talca", region="Maule",
+                    valle_vitivinicola="Valle Central")
+    as_user(client, tenants["member"])
+    assert client.post("/api/bodegas", json=location).status_code == 403
+    as_user(client, 1)
+    created = client.post("/api/bodegas", json=location)
+    assert created.status_code == 201, created.text
+    ident = created.json()["id"]
+    url = f"/api/bodegas/{ident}"
+    assert client.get(url).json() == {**location, "id": ident}
+    assert client.get("/api/auth/me").json()["company_admin"]
+    assert client.post("/api/bodegas", json=location).status_code == 409
+    assert client.put(url, json=dict(location, nombre="Bodega DEMO")).status_code == 409
+    assert client.put(url, json=dict(location, comuna="San Javier")).json()["comuna"] == "San Javier"
+    assert client.put(url, json=dict(location, direccion=" ")).status_code == 422
+    assert client.put(f"/api/bodegas/{tenants['foreign']['warehouse']}", json=location).status_code == 404
+    assert client.put(f"/api/usuarios/{tenants['stranger']}/bodegas/{ident}", json={"role": "admin"}).status_code == 404
+    assert client.delete(f"/api/usuarios/1/bodegas/{ident}").status_code == 409
+    grant = f"/api/usuarios/{tenants['member']}/bodegas/{ident}"
+    for role in ("lector", "lector", "enologo"):
+        response = client.put(grant, json={"role": role})
+        assert response.status_code == 200, response.text
+        assert [row["role"] for row in response.json()["memberships"] if row["bodega_id"] == ident] == [role]
+    as_user(client, tenants["member"])
+    assert client.get(url).status_code == 200
+    assert client.put(url, json=location).status_code == 403
+    assert client.delete(grant).status_code == 403
+    as_user(client, 1)
+    assert client.delete(grant).status_code == 200
+    as_user(client, tenants["member"])
+    assert client.get(url).status_code == 404
+    memberships = client.get("/api/auth/me").json()["memberships"]
+    assert {row["role"] for row in memberships} == {"lector", "operador"}
+
+
+def test_new_location_preserves_company_admins_and_other_grants(client, tenants):
+    operator = tenants["member"]
+    for warehouse_id in (1, tenants["second"]["warehouse"]):
+        assert client.patch(f"/api/usuarios/{operator}/rol", json={
+            "role": "admin", "bodega_id": warehouse_id}).status_code == 200
+    location = client.post("/api/bodegas", json=dict(nombre="Tercera", direccion="Ruta 5",
+                           valle_vitivinicola="Itata", comuna="Quillón", region="Ñuble"))
+    assert location.status_code == 201
+    new_id = location.json()["id"]
+    as_user(client, operator)
+    assert client.get("/api/auth/me").json()["company_admin"]
+    assert client.delete(f"/api/usuarios/1/bodegas/{new_id}").status_code == 200
+    # Each location still has an admin, but this actor is now the only company-wide admin.
+    assert client.delete(f"/api/usuarios/{operator}/bodegas/1").status_code == 409
+    as_user(client, 1)
+    assert client.get(f"/api/bodegas/{new_id}").status_code == 404
+    assert client.get("/api/cubas/1").status_code == 200

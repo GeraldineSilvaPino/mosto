@@ -6,6 +6,7 @@ from typing import List, Optional
 from datetime import datetime, timedelta, timezone
 import random
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import and_, desc, func, or_, select
 from pydantic import AwareDatetime
@@ -13,7 +14,9 @@ from pydantic import AwareDatetime
 from app.services.demo_access import require_demo_mode, require_legacy_tank
 from app.services.access import business_db
 from app.models import (
+    Bodega,
     Cuba,
+    TipoMaterialCuba,
     AjustePerfilProceso,
     PerfilFermentacion,
     ProcesoFermentacion,
@@ -25,7 +28,7 @@ from app.models import (
     ModeloDispositivo
 )
 from app.models import MensajeTelemetria
-from app.schemas import CubaOut, LecturaOut, HistoricoCubaOut, MLPredictionOut, SimulacionAnomaliaOut
+from app.schemas import CubaEstadoIn, CubaCreateIn, CubaOut, LecturaOut, HistoricoCubaOut, MLPredictionOut, SimulacionAnomaliaOut
 from app.services.ml_service import evaluar_riesgo_parada_cuba, evaluar_proceso_cinetica, ventana_modelo_legacy
 from app.services.monitoring import SILENCE_SECONDS
 from app.services.rules_engine import rules_engine
@@ -175,6 +178,8 @@ def _mapear_cuba_out(
         id=c.id,
         bodega_id=c.bodega_id,
         codigo_cuba=c.codigo,
+        material_id=c.material_id,
+        fecha_instalacion=c.fecha_cuba.date() if c.fecha_cuba else None,
         nombre=f"Cuba {c.codigo}",
         capacidad_lts=float(c.cap_litros) if c.cap_litros is not None else None,
         ubicacion_en_bodega=c.sector_cuba,
@@ -222,7 +227,7 @@ def _consultar_cubas(db: Session, *, incluir_prediccion: bool, cuba_id: Optional
     consulta = (db.query(Cuba, ProcesoFermentacion, LecturaTelemetria, AjustePerfilProceso)
         .select_from(Cuba)
         .outerjoin(ProcesoFermentacion, and_(ProcesoFermentacion.cuba_id == Cuba.id,
-                                             ProcesoFermentacion.estado == "en_proceso"))
+                                             ProcesoFermentacion.abierto))
         .outerjoin(LecturaTelemetria, LecturaTelemetria.id == ultima_id)
         .outerjoin(AjustePerfilProceso, AjustePerfilProceso.id == ajuste_id)
         .options(joinedload(ProcesoFermentacion.perfil).joinedload(PerfilFermentacion.cepa))
@@ -240,6 +245,40 @@ def _consultar_cubas(db: Session, *, incluir_prediccion: bool, cuba_id: Optional
         pred = _calcular_prediccion_ml(db, proceso, fila.tiene_mensajes) if incluir_prediccion and proceso else None
         resultado.append(_mapear_cuba_out(cuba, proceso, lectura, pred, ajuste))
     return resultado
+
+
+@router.post("", response_model=CubaOut, status_code=201, summary="Registrar una cuba")
+def crear_cuba(payload: CubaCreateIn, db: Session = Depends(business_db("tanks"))):
+    if db.query(Bodega.id).filter_by(id=payload.bodega_id).first() is None:
+        raise HTTPException(404, "Bodega no encontrada")
+    if db.query(TipoMaterialCuba.id).filter_by(id=payload.material_id).first() is None:
+        raise HTTPException(422, "Selecciona un material del catálogo")
+    cuba = Cuba(bodega_id=payload.bodega_id, codigo=payload.codigo_cuba,
+                cap_litros=payload.capacidad_lts, sector_cuba=payload.ubicacion_en_bodega,
+                material_id=payload.material_id, estado_operativo=payload.estado_operativo,
+                fecha_cuba=datetime.combine(payload.fecha_instalacion, datetime.min.time()))
+    db.add(cuba)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        if db.query(Cuba.id).filter_by(bodega_id=payload.bodega_id, codigo=payload.codigo_cuba).first():
+            raise HTTPException(409, "Ya existe una cuba con ese código en esta bodega")
+        raise
+    return _mapear_cuba_out(cuba, None, None)
+
+
+@router.patch("/{cuba_id}/estado")
+def cambiar_estado(cuba_id: int, payload: CubaEstadoIn, db: Session = Depends(business_db("tanks"))):
+    cuba = db.query(Cuba).filter_by(id=cuba_id).with_for_update().first()
+    if cuba is None:
+        raise HTTPException(404, "Cuba no encontrada")
+    if payload.estado_operativo != "en_uso" and db.query(ProcesoFermentacion.id).filter(
+            ProcesoFermentacion.cuba_id == cuba_id, ProcesoFermentacion.abierto).first():
+        raise HTTPException(409, "Cierra la fermentación antes de cambiar el estado de la cuba")
+    cuba.estado_operativo = payload.estado_operativo
+    db.commit()
+    return {"estado_operativo": cuba.estado_operativo}
 
 
 @router.get("", response_model=List[CubaOut], summary="Listar todas las cubas con telemetría en tiempo real")

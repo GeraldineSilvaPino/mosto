@@ -69,7 +69,7 @@ export const processService = {
    * }
    */
   finalizar(procesoId, payload = {}) {
-    const body = {}
+    const body = { estado: payload.estado || "finalizada" }
 
     if (payload.densidad_final_sg !== undefined && payload.densidad_final_sg !== '' && payload.densidad_final_sg !== null) {
       body.densidad_final_sg = Number(payload.densidad_final_sg)

@@ -1,12 +1,11 @@
 """Company administration; effective permissions live in USUARIO_BODEGA."""
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
-from app.models import Usuario, Rol, UsuarioBodega, Bodega, EmpresaCliente
+from app.models import Usuario, Rol, UsuarioBodega, Bodega
 from app.schemas import UsuarioOut, UsuarioCreateIn, UsuarioPasswordIn, UsuarioUpdateRolIn, UsuarioUpdateEstadoIn
-from app.services.access import business_db, actor_id, normalize_role, KNOWN_ROLES
+from app.services.access import business_db, company_admin_ids, lock_company, actor_id, normalize_role, KNOWN_ROLES
 from app.services.auth_service import hash_password
 
 router = APIRouter(prefix="/api/usuarios", tags=["Gestión de Usuarios y Roles"])
@@ -57,21 +56,14 @@ def _warehouse(db, ident):
     return rows[0]
 
 
-def _lock_company(db):
-    # Serialize administrative changes in PostgreSQL, including the last-admin check.
-    db.query(EmpresaCliente).with_for_update().one()
-    # A competing administrator may have revoked this request while it waited.
-    actor = db.query(Usuario).filter_by(id=actor_id(db), activo=True).first()
-    grants = dict(db.query(UsuarioBodega.bodega_id, Rol.codigo).join(Rol).filter(
-        UsuarioBodega.usuario_id == actor_id(db)).all())
-    if actor is None or any(normalize_role(grants.get(i)) != "admin"
-                            for i in db.info["access"].warehouses):
-        raise HTTPException(403, "Los permisos administrativos han cambiado")
-
 
 def _preserve_admins(db, user, memberships):
     if not user.activo:
         return
+    # Keep at least one active account capable of administering the whole company.
+    full_admins = set(company_admin_ids(db))
+    if full_admins == {user.id} and memberships:
+        raise HTTPException(409, "La empresa requiere al menos un administrador de todas sus bodegas")
     for assignment in memberships:
         role = db.query(Rol).filter_by(id=assignment.rol_id).one()
         if normalize_role(role.codigo) != "admin":
@@ -101,7 +93,7 @@ def listar_usuarios(rol: Optional[str] = Query(None), activo: Optional[bool] = Q
 
 @router.post("", response_model=UsuarioOut, status_code=201)
 def crear_usuario(payload: UsuarioCreateIn, db: Session = Depends(business_db("admin"))):
-    _lock_company(db)
+    lock_company(db)
     warehouse = _warehouse(db, payload.bodega_id)
     code, role = _role(db, payload.role)
     email = payload.email.strip().lower()
@@ -124,7 +116,7 @@ def crear_usuario(payload: UsuarioCreateIn, db: Session = Depends(business_db("a
 
 @router.patch("/{id}/password", response_model=UsuarioOut)
 def restablecer_password(id: int, payload: UsuarioPasswordIn, db: Session = Depends(business_db("admin"))):
-    _lock_company(db)
+    lock_company(db)
     user = _user(db, id)
     user.password_hash = hash_password(payload.password)
     db.commit()
@@ -133,7 +125,7 @@ def restablecer_password(id: int, payload: UsuarioPasswordIn, db: Session = Depe
 
 @router.patch("/{id}/rol", response_model=UsuarioOut)
 def actualizar_rol(id: int, payload: UsuarioUpdateRolIn, db: Session = Depends(business_db("admin"))):
-    _lock_company(db)
+    lock_company(db)
     user = _user(db, id)
     code, role = _role(db, payload.role)
     query = db.query(UsuarioBodega).filter_by(usuario_id=id)
@@ -153,9 +145,41 @@ def actualizar_rol(id: int, payload: UsuarioUpdateRolIn, db: Session = Depends(b
     return _mapear_usuario_out(user)
 
 
+@router.put("/{id}/bodegas/{bodega_id}", response_model=UsuarioOut)
+def asignar_bodega(id: int, bodega_id: int, payload: UsuarioUpdateRolIn, db: Session = Depends(business_db("admin"))):
+    lock_company(db)
+    user = _user(db, id)
+    _warehouse(db, bodega_id)
+    if payload.bodega_id is not None and payload.bodega_id != bodega_id:
+        raise HTTPException(422, "La bodega indicada no coincide con la asignación")
+    code, role = _role(db, payload.role)
+    member = db.query(UsuarioBodega).filter_by(usuario_id=id, bodega_id=bodega_id).first()
+    if member is None:
+        db.add(UsuarioBodega(usuario_id=id, bodega_id=bodega_id, rol_id=role.id))
+    elif member.rol_id != role.id:
+        if code != "admin":
+            _preserve_admins(db, user, [member])
+        member.rol_id = role.id
+    db.commit()
+    return _mapear_usuario_out(user)
+
+
+@router.delete("/{id}/bodegas/{bodega_id}", response_model=UsuarioOut)
+def quitar_bodega(id: int, bodega_id: int, db: Session = Depends(business_db("admin"))):
+    lock_company(db)
+    user = _user(db, id)
+    member = db.query(UsuarioBodega).filter_by(usuario_id=id, bodega_id=bodega_id).first()
+    if member is None:
+        raise HTTPException(404, "Asignación no encontrada")
+    _preserve_admins(db, user, [member])
+    db.delete(member)
+    db.commit()
+    return _mapear_usuario_out(user)
+
+
 @router.patch("/{id}/estado", response_model=UsuarioOut)
 def actualizar_estado(id: int, payload: UsuarioUpdateEstadoIn, db: Session = Depends(business_db("admin"))):
-    _lock_company(db)
+    lock_company(db)
     user = _user(db, id)
     if not payload.active:
         if id == actor_id(db):

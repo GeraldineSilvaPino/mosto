@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Activity, ArrowRight, ArrowUpRight, Check, ChevronRight, Cylinder, Droplets, LayoutGrid, ListFilter, RefreshCw, Thermometer, TriangleAlert } from 'lucide-vue-next'
 import { lecturaVigente, useRelojMonitor } from '../services/frescura'
+import AltaCuba from '../components/AltaCuba.vue'
 import TankAtlas from '../components/TankAtlas.vue'
 import cubaService from '../services/cubaService'
 
@@ -26,6 +27,7 @@ const tabs = [
   { id: 'comparison', label: 'Comparar lotes' },
   { id: 'grid', label: 'Cubas' }
 ]
+const estadosOperativos = { disponible: 'Disponible', en_uso: 'En uso', mantencion: 'En mantención', fuera_servicio: 'Fuera de servicio' }
 const estados = {
   critico: { label: 'Crítico', order: 0 }, advertencia: { label: 'Advertencia', order: 1 },
   normal: { label: 'Normal', order: 2 }, sin_datos: { label: 'Sin diagnóstico', order: 3 }
@@ -42,7 +44,7 @@ function mapearCuba(item, previa) {
   const tempMax = numero(item.temp_max_perfil)
   const volumen = numero(item.volumen_actual_lts)
   const capacidad = numero(item.capacidad_lts)
-  const enUso = item.estado_operativo === 'en_uso'
+  const enUso = item.proceso_activo_id != null
   let estado = 'sin_datos'
   let diagnostico = 'Pendiente de lectura o perfil'
   const vigente = lecturaVigente(item, ahora.value)
@@ -59,7 +61,7 @@ function mapearCuba(item, previa) {
     temperatura, temperaturaTexto: medida(temperatura, '°C'), tempMin, tempMax, brix: numero(item.ultimos_brix),
     volumen, capacidad, llenado: volumen != null && volumen >= 0 && capacidad > 0 ? Math.round(100 * volumen / capacidad) : null,
     vigente, estado, estadoLabel: item.ultima_lectura_timestamp && !vigente ? 'Lectura antigua' : estados[estado].label, diagnostico, enUso,
-    fase: enUso ? 'En fermentación' : item.estado_operativo === 'disponible' ? 'Disponible' : item.estado_operativo || 'Sin estado',
+    fase: enUso ? 'En fermentación' : estadosOperativos[item.estado_operativo] || 'Sin estado',
     dia: item.dia_fermentacion, prediccion: vigente ? item.prediccion_ml : null,
     tendencia: diferencia > .05 ? 'En alza' : diferencia < -.05 ? 'En baja' : '',
     lectura: item.ultima_lectura_timestamp
@@ -144,7 +146,10 @@ onBeforeUnmount(() => clearInterval(pollInterval))
         <h1>Monitor de bodega</h1>
         <p v-if="lastSync">{{ cubas.length }} {{ cubas.length === 1 ? 'cuba registrada' : 'cubas registradas' }} · Última sincronización {{ hora.format(lastSync) }}</p>
       </div>
-      <button type="button" class="sync" :disabled="busy" @click="sincronizar"><RefreshCw :size="15" :class="{turning: busy}" />{{ busy ? 'Sincronizando…' : 'Sincronizar' }}</button>
+      <div class="head-actions">
+        <AltaCuba @registrada="sincronizar" />
+        <button type="button" class="sync" :disabled="busy" @click="sincronizar"><RefreshCw :size="15" :class="{turning: busy}" />{{ busy ? 'Sincronizando…' : 'Sincronizar' }}</button>
+      </div>
     </header>
     <nav class="views" aria-label="Vistas del monitor">
       <button v-for="tab in tabs" :key="tab.id" type="button" :class="{chosen: activeTab === tab.id}" :aria-current="activeTab === tab.id ? 'page' : undefined" @click="activeTab = tab.id">
@@ -251,6 +256,7 @@ onBeforeUnmount(() => clearInterval(pollInterval))
 .page-head, .section-head, .sheet-head, .filters, .views, .sync, .text-action, .risk-switch,
 .panel-foot, .risk-line, .risk-reading, .sheet-foot, .sheet-readings { display: flex; align-items: center; }
 .page-head, .section-head, .sheet-head, .panel-foot, .sheet-foot { justify-content: space-between; gap: 12px; }
+.head-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .page-head { margin: 0 0 19px; }
 h1, h2, h3 { font-family: var(--atlas-display); font-weight: 400; letter-spacing: -.022em; }
 h1 { font-size: 3.25rem; line-height: 1.08; }

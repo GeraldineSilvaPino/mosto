@@ -41,7 +41,10 @@ elif connection is not None:
 else:
     engine = create_engine(url, poolclass=pool.NullPool, hide_parameters=True)
     try:
-        with engine.connect() as connection:
+        with engine.begin() as connection:
+            if connection.dialect.name == "sqlite":
+                # sqlite3 otherwise autocommits DDL before the first DML statement.
+                connection.exec_driver_sql("BEGIN")
             run(connection)
     finally:
         engine.dispose()

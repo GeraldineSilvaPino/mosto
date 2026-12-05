@@ -4,9 +4,10 @@ Gestiona la ficha de identidad, datos fiscales, opciones operativas y capacidade
 """
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.services.access import business_db
+from app.services.access import business_db, lock_company
 from app.models import EmpresaCliente, Bodega, Cuba, Usuario
 from app.schemas import EmpresaOut, EmpresaUpdateIn, AmpliacionCuotaIn, SaasQuotaDTO
 
@@ -70,6 +71,7 @@ def obtener_configuracion_empresa(db: Session = Depends(business_db("admin"))):
 @router.put("", response_model=EmpresaOut)
 def actualizar_configuracion_empresa(payload: EmpresaUpdateIn, db: Session = Depends(business_db("admin"))):
     """Actualiza los datos de identidad, fiscales y operativos de la viña en Supabase."""
+    lock_company(db)
     empresa, bodega = _obtener_empresa_y_bodega(db)
 
     if payload.brandName is not None:
@@ -101,7 +103,11 @@ def actualizar_configuracion_empresa(payload: EmpresaUpdateIn, db: Session = Dep
     if payload.region is not None:
         bodega.region = payload.region.strip()
 
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Los datos de empresa o bodega coinciden con otro registro")
     db.refresh(empresa)
     db.refresh(bodega)
 

@@ -4,6 +4,15 @@ export const masterService = {
   listarModelosDispositivo() {
     return apiClient.get('/api/modelos-dispositivo').then(res => res.data)
   },
+  fichaBodega(id) {
+    return apiClient.get('/api/bodegas/' + id).then(res => res.data)
+  },
+  crearBodega(datos) {
+    return apiClient.post('/api/bodegas', datos).then(res => res.data)
+  },
+  editarBodega(id, datos) {
+    return apiClient.put('/api/bodegas/' + id, datos).then(res => res.data)
+  },
   listarBodegas() {
     return apiClient.get('/api/bodegas').then((res) => res.data)
   },

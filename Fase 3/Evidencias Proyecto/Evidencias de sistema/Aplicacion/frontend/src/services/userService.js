@@ -9,6 +9,12 @@ export const userService = {
     return apiClient.get('/api/bodegas').then((res) => res.data)
   },
 
+  asignarBodega(id, bodegaId, role) {
+    return apiClient.put('/api/usuarios/' + id + '/bodegas/' + bodegaId, { role }).then(res => res.data)
+  },
+  quitarBodega(id, bodegaId) {
+    return apiClient.delete('/api/usuarios/' + id + '/bodegas/' + bodegaId).then(res => res.data)
+  },
   listar(params = {}) {
     const cleanParams = {}
     Object.keys(params || {}).forEach((key) => {

@@ -114,10 +114,14 @@ def test_conflicting_legacy_history_keeps_old_revision(client):
     config = migration_config(settings.database_url, "test")
     command.downgrade(config, "0008_process_profile_overrides")
     try:
-        for ident, setting in ((1, clock), (other, None)):
-            result = client.post(f"/api/dispositivos/{ident}/calibraciones",
-                                 json={**recipe, "simulation_clock": setting})
-            assert result.status_code == 201
+        # Seed the historical schema without invoking today's API against an old database.
+        with SessionLocal() as db:
+            for ident, setting in ((1, clock), (other, None)):
+                db.add(m.CalibracionDispositivo(dispositivo_id=ident, version=recipe["version"],
+                       metodo=recipe["method"], parametros={**recipe, "simulation_clock": setting},
+                       valida_desde=datetime.fromisoformat(recipe["valid_from"]), creada_por=1,
+                       creada_en=datetime.now(timezone.utc)))
+            db.commit()
         with pytest.raises(IntegrityError):
             command.upgrade(config, "head")
         with engine.connect() as conn:

@@ -12,7 +12,7 @@ from .database import engine, settings
 from .services.access import current_access
 from .services.demo_access import require_simulator_key
 from .services.request_tracing import RequestTracing
-from .routers import auth, users, company, binnacle, master, telemetry, cubas, processes, devices, thresholds, alerts
+from .routers import clientes, auth, users, company, binnacle, master, telemetry, cubas, processes, devices, thresholds, alerts
 from .routers import device_provisioning, telemetry_v2, simulations, interventions, manual_measurements, curve_comparison, profile_overrides
 
 app = FastAPI(title="MOSTO API - Plataforma Vitivinícola IoT", version="1.1.0")
@@ -20,10 +20,11 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=["https://mosto-blue.vercel.app", "http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:3000"],
     allow_credentials=True, allow_methods=["*"], allow_headers=["*"],
-    expose_headers=["Content-Disposition", "X-Request-ID", "X-Total-Rows"],
+    expose_headers=["Content-Disposition", "X-Request-ID", "X-Total-Rows", "X-Mosto-Session"],
 )
 app.add_middleware(RequestTracing)
 app.include_router(auth.router)
+app.include_router(clientes.router)
 for router in (users.router, company.router, binnacle.router, master.router, cubas.router,
                processes.router, devices.router, thresholds.router, alerts.router, interventions.router, manual_measurements.router):
     app.include_router(router, dependencies=[Depends(current_access)])

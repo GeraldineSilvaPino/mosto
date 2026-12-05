@@ -52,6 +52,7 @@ import authService from '../services/authService'
 import cubaService from '../services/cubaService'
 import { telemetryPoints } from '../utils/telemetryChart'
 import alertService from '../services/alertService'
+import profileService from '../services/profileService'
 import processService from '../services/processService'
 import SimulationStatus from '../components/SimulationStatus.vue'
 import KineticsPanel from '../components/KineticsPanel.vue'
@@ -1010,14 +1011,32 @@ function showToast(message, type = 'success') {
   }, 4000)
 }
 
-function abrirModalIniciar() {
+const perfilesInicio = ref([])
+const cambiandoEstado = ref(false)
+
+async function cambiarEstado(event) {
+  const id = selectedCubaId.value
+  const estado = event.target.value
+  event.target.value = cuba.value.estado_operativo
+  cambiandoEstado.value = true
+  try {
+    await cubaService.cambiarEstado(id, estado)
+    if (id === selectedCubaId.value) await cargarDatosCuba(id, rangoToHoras(activeTimeRange.value))
+  } catch (err) {
+    showToast(err.message, 'error')
+  } finally {
+    cambiandoEstado.value = false
+  }
+}
+
+async function abrirModalIniciar() {
   if (!estaDisponible.value) {
     showToast(`La cuba ${cubaNombre.value} no está en estado "disponible".`, 'warning')
     return
   }
   startFormError.value = null
   const cap = capacidadMaximaLitros.value
-  const sugerido = Math.round(cap * 0.8)
+  const sugerido = Math.max(0.01, Math.round(cap * 80) / 100)
   startForm.value = {
     volumen_litros: sugerido,
     brix_inicial: 24.5,
@@ -1025,7 +1044,18 @@ function abrirModalIniciar() {
     dias_estimados: 14,
     densidad_inicial_sg: 1.1000
   }
+  const id = selectedCubaId.value
+  perfilesInicio.value = []
   isStartModalOpen.value = true
+  try {
+    const opciones = await profileService.listarPerfiles({ activo: true, bodega_id: cuba.value.bodega_id })
+    if (id !== selectedCubaId.value || !isStartModalOpen.value) return
+    perfilesInicio.value = opciones
+    if (opciones.length === 1) startForm.value.perfil_id = opciones[0].id
+    if (!opciones.length) startFormError.value = 'Esta bodega necesita un perfil activo para iniciar una fermentación.'
+  } catch (err) {
+    startFormError.value = err.message
+  }
 }
 
 function cerrarModalIniciar() {
@@ -1058,6 +1088,7 @@ async function ejecutarIniciarProceso() {
     const payload = {
       cuba_id: selectedCubaId.value,
       volumen_litros: vol,
+      perfil_id: startForm.value.perfil_id,
       brix_inicial: Number(startForm.value.brix_inicial),
       brix_objetivo: Number(startForm.value.brix_objetivo),
       dias_estimados: Number(startForm.value.dias_estimados),
@@ -1089,13 +1120,7 @@ function abrirModalFinalizar() {
     return
   }
   finishFormError.value = null
-  finishForm.value = {
-    densidad_final_sg:
-      cuba.value?.densidad_final_sg ||
-      (brixActual.value !== null ? Number((0.998 + (brixActual.value * 0.0038)).toFixed(4)) : 0.9940),
-    brix_final: brixActual.value !== null ? Number(brixActual.value.toFixed(1)) : 1.0,
-    observaciones: 'Fermentación alcohólica completada dentro de los parámetros esperados. Proceder a descube y clarificación.'
-  }
+  finishForm.value = { estado: 'finalizada', densidad_final_sg: '', brix_final: '', observaciones: '' }
   isFinishModalOpen.value = true
 }
 
@@ -1116,6 +1141,7 @@ async function ejecutarFinalizarProceso() {
 
   try {
     const payload = {
+      estado: finishForm.value.estado,
       densidad_final_sg: finishForm.value.densidad_final_sg !== '' ? Number(finishForm.value.densidad_final_sg) : undefined,
       brix_final: finishForm.value.brix_final !== '' ? Number(finishForm.value.brix_final) : undefined,
       motivo: finishForm.value.observaciones || undefined,
@@ -1125,7 +1151,7 @@ async function ejecutarFinalizarProceso() {
     await processService.finalizar(procesoId, payload)
 
     cerrarModalFinalizar()
-    showToast(`¡Proceso #${procesoId} finalizado exitosamente! Cuba liberada y en estado "disponible".`, 'success')
+    showToast(`Fermentación #${procesoId} ${payload.estado}. La cuba está disponible.`, 'success')
 
     // Refrescar los datos de la cuba y lista de cubas
     await Promise.all([
@@ -1215,6 +1241,12 @@ onBeforeUnmount(() => {
       <!-- Estado en base a reglas y sincronización en vivo -->
       <div class="header-right">
         <div class="header-actions-row">
+          <label v-if="cuba && ['admin', 'operador'].includes(rolBodega)">Estado operativo
+            <select aria-label="Estado operativo" class="form-input" :value="cuba.estado_operativo" :disabled="tieneProcesoActivo || cambiandoEstado" @change="cambiarEstado">
+              <option value="disponible">Disponible</option><option value="en_uso">En uso</option>
+              <option value="mantencion">En mantención</option><option value="fuera_servicio">Fuera de servicio</option>
+            </select>
+          </label>
           <!-- Botón Iniciar Fermentación (Habilitado solo si cuba está 'disponible') -->
           <button
             v-if="puedeOperar && !tieneProcesoActivo"
@@ -1235,7 +1267,7 @@ onBeforeUnmount(() => {
             title="Finalizar proceso activo y liberar la cuba"
           >
             <Square :size="13" />
-            <span>Finalizar Fermentación</span>
+            <span>Cerrar fermentación</span>
           </button>
 
 
@@ -1668,8 +1700,8 @@ onBeforeUnmount(() => {
                     id="volumen_litros"
                     v-model.number="startForm.volumen_litros"
                     type="number"
-                    step="50"
-                    min="1"
+                    step="0.01"
+                    min="0.01"
                     :max="capacidadMaximaLitros"
                     placeholder="Ej: 8000"
                     class="form-input"
@@ -1687,6 +1719,12 @@ onBeforeUnmount(() => {
                 </small>
               </div>
 
+              <label class="form-group">Perfil de fermentación
+                <select v-model="startForm.perfil_id" class="form-input" required>
+                  <option disabled :value="undefined">Selecciona un perfil activo</option>
+                  <option v-for="perfil in perfilesInicio" :key="perfil.id" :value="perfil.id">{{ perfil.nomb_perfil }} · {{ perfil.cepa_nombre }}</option>
+                </select>
+              </label>
               <!-- Brix Inicial -->
               <div class="form-group">
                 <label for="brix_inicial" class="form-label">
@@ -1742,8 +1780,8 @@ onBeforeUnmount(() => {
                     v-model.number="startForm.dias_estimados"
                     type="number"
                     step="1"
-                    min="1"
-                    max="60"
+                    min="3"
+                    max="45"
                     placeholder="14"
                     class="form-input"
                     required
@@ -1817,7 +1855,7 @@ onBeforeUnmount(() => {
               <CheckCircle2 :size="20" />
             </div>
             <div>
-              <h2 id="finish-modal-title" class="modal-title">Finalizar Fermentación y Liberar Cuba</h2>
+              <h2 id="finish-modal-title" class="modal-title">Cerrar fermentación y liberar cuba</h2>
               <p class="modal-sub">
                 {{ cubaNombre }} · Proceso Activo #{{ cuba?.proceso_activo_id }}
               </p>
@@ -1838,7 +1876,7 @@ onBeforeUnmount(() => {
         <div class="modal-warning-banner">
           <AlertTriangle :size="20" class="flex-shrink-0 text-warn" />
           <p>
-            ¿Confirmas la finalización del proceso de fermentación? Esta acción marcará el proceso como <strong>"finalizado"</strong>, registrará la fecha real de fin y liberará la cuba cambiando su estado operativo a <strong>"disponible"</strong>.
+            El cierre registra la fecha de término y deja la cuba disponible. El historial del lote se conserva.
           </p>
         </div>
 
@@ -1871,6 +1909,13 @@ onBeforeUnmount(() => {
         <form @submit.prevent="ejecutarFinalizarProceso" class="modal-form">
           <div class="modal-body">
             <div class="form-grid">
+              <label class="form-group">Resultado del proceso
+                <select v-model="finishForm.estado" class="form-input">
+                  <option value="finalizada">Finalizada</option>
+                  <option value="detenida">Detenida</option>
+                  <option value="cancelada">Cancelada</option>
+                </select>
+              </label>
               <!-- Densidad Final SG -->
               <div class="form-group">
                 <label for="densidad_final_sg" class="form-label">
@@ -1902,9 +1947,9 @@ onBeforeUnmount(() => {
                     id="brix_final"
                     v-model.number="finishForm.brix_final"
                     type="number"
-                    step="0.1"
+                    step="0.01"
                     min="0"
-                    max="10"
+                    max="999.99"
                     placeholder="Ej: 1.0"
                     class="form-input"
                   />

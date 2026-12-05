@@ -138,6 +138,7 @@ onMounted(load)
           <p>{{ [company.facility, company.valley].filter(Boolean).join(' · ') || 'Bodega sin identificar' }}</p>
         </div>
         <div class="contact">
+          <RouterLink class="text-action" to="/usuarios">Administrar bodegas y roles</RouterLink>
           <h2>Contacto de la bodega</h2>
           <ul>
             <li><MapPin aria-hidden="true" /><span>{{ address || 'Sin dirección registrada' }}</span></li>

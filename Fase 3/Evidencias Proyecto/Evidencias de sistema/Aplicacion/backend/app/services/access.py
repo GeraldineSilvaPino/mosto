@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 
 from fastapi import Depends, HTTPException, Request
-from sqlalchemy import and_, event, inspect, or_, select
+from sqlalchemy import func, and_, event, inspect, or_, select
 from sqlalchemy.orm import with_loader_criteria
 
 from app import models as m
@@ -32,6 +32,7 @@ class AccessContext:
 WRITE_ROLES = {
     "operations": {"admin", "enologo", "operador"},
     "devices": {"admin", "operador"},
+    "tanks": {"admin", "operador"},
     "profiles": {"admin", "enologo"},
     "profile_overrides": {"admin", "enologo"},
     "kinetic_rules": {"admin", "enologo"},
@@ -55,7 +56,7 @@ class CompanyAccess:
 
 
 def load_company_access(db, user_id):
-    rows = (db.query(m.Usuario.nomb_compl, m.Usuario.correo_elec, m.EmpresaCliente.id.label("company_id"),
+    rows = (db.query(m.Usuario.nomb_compl, m.Usuario.correo_elec, m.Usuario.empresa_id.label("assigned_company"), m.EmpresaCliente.id.label("company_id"),
                      m.EmpresaCliente.nomb_emp, m.Bodega.id.label("warehouse_id"), m.Bodega.nombre,
                      m.UsuarioBodega.id.label("membership_id"), m.Rol.codigo)
             .select_from(m.Usuario)
@@ -71,6 +72,8 @@ def load_company_access(db, user_id):
         raise HTTPException(401, "Usuario inactivo o no encontrado en el sistema.")
     user = rows[0]
     if user.company_id is None:
+        if user.assigned_company is not None:
+            raise HTTPException(403, "La empresa está suspendida", headers={"X-Mosto-Session": "suspended"})
         raise HTTPException(403, "Empresa inactiva o sin configurar")
     memberships = tuple((r.warehouse_id, r.nombre, normalize_role(r.codigo))
                         for r in rows if r.membership_id is not None)
@@ -182,6 +185,7 @@ def install_scope(db, context):
             "profiles": {m.PerfilFermentacion, m.VersionPerfil},
             "profile_overrides": {m.AjustePerfilProceso, m.BitacoraIntervencion},
             "kinetic_rules": {m.EstadoRegla},
+            "tanks": {m.Cuba},
             "devices": {m.Dispositivo, m.AsignacionDispositivo},
             "admin": {m.Usuario, m.UsuarioBodega, m.EmpresaCliente, m.Bodega,
                       m.LecturaTelemetria, m.EventoAlerta},
@@ -246,7 +250,11 @@ def install_scope(db, context):
                         raise HTTPException(409, "No se permite trasladar registros entre ámbitos")
             if hasattr(obj, "empresa_id") and obj.empresa_id != context.company_id:
                 raise HTTPException(404, "Empresa fuera del ámbito autorizado")
-            if hasattr(obj, "bodega_id") and obj.bodega_id not in context.warehouses:
+            # During warehouse creation the FK is assigned after before_flush.
+            initial_membership = (context.policy == "admin" and isinstance(obj, m.UsuarioBodega)
+                                  and obj in session.new and obj.bodega is not None and obj.bodega in session.new
+                                  and obj.bodega.empresa_id == context.company_id)
+            if hasattr(obj, "bodega_id") and obj.bodega_id not in context.warehouses and not initial_membership:
                 raise HTTPException(404, "Bodega fuera del ámbito autorizado")
             for field, model in (("cuba_id", m.Cuba), ("perfil_id", m.PerfilFermentacion),
                                  ("fermentacion_id", m.ProcesoFermentacion),
@@ -287,3 +295,45 @@ def business_db(policy="operations"):
                                         access.company_admin, policy, writable))
         return db
     return dependency
+
+
+def lock_company(db):
+    # Serialize administrative changes in PostgreSQL, including the last-admin check.
+    db.query(m.EmpresaCliente).with_for_update().one()
+    # A competing administrator may have revoked this request while it waited.
+    actor = db.query(m.Usuario).filter_by(id=actor_id(db), activo=True).first()
+    grants = dict(db.query(m.UsuarioBodega.bodega_id, m.Rol.codigo).join(m.Rol).filter(
+        m.UsuarioBodega.usuario_id == actor_id(db)).all())
+    locations = m.Bodega.__table__
+    warehouse_count = select(func.count(locations.c.id)).where(
+        locations.c.empresa_id == m.EmpresaCliente.id).correlate(m.EmpresaCliente).scalar_subquery()
+    _, count = db.query(m.EmpresaCliente.id, warehouse_count).one()
+    if count != len(db.info["access"].warehouses):
+        raise HTTPException(409, "Las bodegas cambiaron. Actualiza el directorio e inténtalo nuevamente")
+    if actor is None or any(normalize_role(grants.get(i)) != "admin"
+                            for i in db.info["access"].warehouses):
+        raise HTTPException(403, "Los permisos administrativos han cambiado")
+
+
+def company_admin_ids(db):
+    rows = (db.query(m.UsuarioBodega.usuario_id).join(m.Usuario).join(m.Rol)
+            .filter(m.Usuario.activo.is_(True), m.Rol.codigo == "admin")
+            .group_by(m.UsuarioBodega.usuario_id)
+            .having(func.count(m.UsuarioBodega.id) == len(db.info["access"].warehouses)).all())
+    return [row[0] for row in rows]
+
+
+PLATFORM_ROLE = "administrador_plataforma"
+
+
+def is_platform_admin(user):
+    return bool(user and user.activo and user.empresa_id is None and user.rol == PLATFORM_ROLE)
+
+
+def require_platform_admin(user_id: int = Depends(token_user_id), db=Depends(get_db)):
+    user = db.get(m.Usuario, user_id)
+    if user is None or not user.activo:
+        raise HTTPException(401, "Cuenta no disponible")
+    if not is_platform_admin(user):
+        raise HTTPException(403, "Se requiere una cuenta de administración de plataforma")
+    return user

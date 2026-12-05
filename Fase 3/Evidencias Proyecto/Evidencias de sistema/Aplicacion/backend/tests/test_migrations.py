@@ -32,7 +32,7 @@ def test_migration_head_matches_orm_and_is_idempotent():
     upgrade_local(settings.database_url, "test")
     with engine.connect() as connection:
         context = MigrationContext.configure(connection, opts={"compare_type": True})
-        assert context.get_current_revision() == "0010_clock_projection"
+        assert context.get_current_revision() == "0011_cierre_proceso"
         assert len(inspect(connection).get_table_names()) == 31
         assert compare_metadata(context, Base.metadata) == []
 
@@ -216,3 +216,49 @@ def test_concurrent_admin_demotions_preserve_one_active_admin():
         assert db.query(m.UsuarioBodega).filter_by(bodega_id=1, rol_id=1).count() == 1
         row = db.execute(text("SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname=current_user")).one()
         assert row == (False, False)
+
+
+@pytest.mark.parametrize("estado", ["finalizada", "detenida", "cancelada"])
+def test_close_and_reuse_tank(client, estado):
+    state_url = "/api/cubas/1/estado"
+    assert client.patch(state_url, json={"estado_operativo": "mantencion"}).status_code == 409
+    with SessionLocal() as db:
+        reading = m.LecturaTelemetria(dispositivo_id=1, fermentacion_id=1, temp_mosto=20, brix=4)
+        alert = m.EventoAlerta(dispositivo_id=1, fermentacion_id=1, tipo_alerta="temp_baja")
+        note = m.BitacoraIntervencion(fermentacion_id=1, cuba_id=1, usuario_id=1,
+                                     tipo_intervencion="nota", descripcion="Observación previa al cierre")
+        db.add_all([reading, alert, note])
+        db.commit()
+        evidence = [(type(row), row.id) for row in (reading, alert, note)]
+    closed = client.patch("/api/procesos/1/finalizar", json={
+        "estado": estado, "brix_final": 0, "densidad_final_sg": 1.0032, "motivo": "Control del lote"})
+    assert closed.status_code == 200, closed.text
+    assert closed.json()["fecha_real_fin"] and closed.json()["estado"] == estado
+    start = dict(cuba_id=1, perfil_id=1, volumen_litros=100, dias_estimados=3, brix_objetivo=0)
+    assert client.get("/api/cubas/1").json()["estado_operativo"] == "disponible"
+    for value in ("mantencion", "fuera_servicio"):
+        assert client.patch(state_url, json={"estado_operativo": value}).status_code == 200
+        assert client.post("/api/procesos/iniciar", json=start).status_code == 409
+    assert client.patch(state_url, json={"estado_operativo": "disponible"}).status_code == 200
+    for days in (2, 46):
+        assert client.post("/api/procesos/iniciar", json=dict(start, dias_estimados=days)).status_code == 422
+    created = client.post("/api/procesos/iniciar", json=start)
+    assert created.status_code == 201 and created.json()["brix_objetivo"] == 0
+    assert client.patch("/api/procesos/1/finalizar").status_code == 400
+    assert client.get("/api/cubas/1").json()["proceso_activo_id"] == created.json()["id"]
+    history = client.get("/api/procesos/pagina?cuba_id=1&grupo=cerrados").json()["items"]
+    assert len(history) == 1
+    with SessionLocal() as db:
+        assert all(db.get(model, row_id).fermentacion_id == 1 for model, row_id in evidence)
+    assert history[0]["estado"] == estado and history[0]["motivo_cierre"] == "Control del lote"
+    assert history[0]["densidad_final_sg"] == 1.0032 and history[0]["brix_final"] == 0
+
+
+@postgres
+def test_concurrent_closures_persist_one_result():
+    def close(index):
+        with TestClient(app) as client:
+            return client.patch("/api/procesos/1/finalizar",
+                                headers={"Authorization": "Bearer " + create_access_token({"sub": 1})},
+                                json={"estado": ("detenida", "cancelada")[index]}).status_code
+    assert sorted(_parallel(close)) == [200, 400]

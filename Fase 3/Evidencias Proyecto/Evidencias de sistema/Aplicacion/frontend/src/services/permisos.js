@@ -4,6 +4,7 @@ import authService from './authService'
 // Refleja las políticas de escritura de business_db. La API verifica cada petición.
 const roles = {
   operacion: ['admin', 'enologo', 'operador'],
+  cubas: ['admin', 'operador'],
   dispositivos: ['admin', 'operador'],
   perfiles: ['admin', 'enologo']
 }

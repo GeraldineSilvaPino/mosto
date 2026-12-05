@@ -3,6 +3,12 @@ import AppLayout from '../layouts/AppLayout.vue'
 import authService from '../services/authService.js'
 
 const routes = [
+  {
+    path: '/plataforma/clientes',
+    name: 'Clientes',
+    component: () => import('../views/PlatformClientsView.vue'),
+    meta: { title: 'Empresas cliente', plataforma: true }
+  },
   // ==========================================
   // Módulo 1: Autenticación y Acceso
   // ==========================================
@@ -126,6 +132,12 @@ router.beforeEach((to, from, next) => {
     return next({ path: '/login', query: { redirect: to.fullPath } })
   }
 
+  if (authenticated && authService.obtenerUsuarioSesion()?.platform_admin && to.name !== 'Clientes') {
+    return next({ name: 'Clientes' })
+  }
+  if (authenticated && to.meta.plataforma && !authService.obtenerUsuarioSesion()?.platform_admin) {
+    return next('/')
+  }
   if (to.path === '/login' && authenticated) {
     // Si ya está autenticado e intenta ir a login, redirigir a inicio
     return next({ path: '/' })

@@ -10,10 +10,10 @@ from sqlalchemy import func
 
 from app.database import get_db
 from app.models import Usuario
-from app.services.access import load_company_access, current_access
+from app.services.access import load_company_access, is_platform_admin
 from app.schemas import LoginIn, LoginOut, UserAuthPayload, PasswordResetIn
 from app.services.auth_service import (
-    verify_password,
+    token_user_id, verify_password,
     create_access_token,
     REMEMBER_ME_EXPIRE_DAYS,
     ACCESS_TOKEN_EXPIRE_HOURS
@@ -40,6 +40,16 @@ def _auth_payload(access):
         winery=access.company_name, avatarInitial=avatar, company_admin=access.company_admin,
         memberships=[{"bodega_id": ident, "bodega_nombre": name, "role": role}
                      for ident, name, role in access.memberships])
+
+
+def _perfil_usuario(db, usuario):
+    if is_platform_admin(usuario):
+        return UserAuthPayload(id=usuario.id, name=usuario.nomb_compl, email=usuario.correo_elec,
+                               role="Administrador de plataforma", winery="", avatarInitial="AP",
+                               platform_admin=True)
+    if usuario is None:
+        raise HTTPException(401, "Cuenta no disponible")
+    return _auth_payload(load_company_access(db, usuario.id))
 
 
 @router.post("/login", response_model=LoginOut)
@@ -94,7 +104,7 @@ def login(payload: LoginIn, db: Session = Depends(get_db)):
     else:
         exp_delta = timedelta(hours=ACCESS_TOKEN_EXPIRE_HOURS)
 
-    user_payload = _auth_payload(load_company_access(db, usuario.id))
+    user_payload = _perfil_usuario(db, usuario)
 
     token_claims = {
         "sub": str(usuario.id),
@@ -120,5 +130,5 @@ def recuperar_password(payload: PasswordResetIn):
 
 
 @router.get("/me", response_model=UserAuthPayload)
-def obtener_perfil_actual(access=Depends(current_access)):
-    return _auth_payload(access)
+def obtener_perfil_actual(user_id: int = Depends(token_user_id), db: Session = Depends(get_db)):
+    return _perfil_usuario(db, db.get(Usuario, user_id))
