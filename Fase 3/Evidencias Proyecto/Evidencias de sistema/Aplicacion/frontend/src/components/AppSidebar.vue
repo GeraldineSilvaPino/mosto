@@ -62,6 +62,7 @@ async function syncProfile() {
     }
   }
 
+  if (!currentUser.value.company_admin) return
   try {
     const comp = await companyService.obtenerConfiguracion()
     if (comp?.brandName) {
@@ -75,6 +76,10 @@ async function syncProfile() {
 function handleLogout() {
   authService.cerrarSesion()
   router.push('/login')
+}
+
+function sessionExpired() {
+  if (!route.meta.public) router.replace({ path: '/login', query: { redirect: route.fullPath } })
 }
 
 async function updatePendingCount() {
@@ -96,7 +101,7 @@ onMounted(() => {
   window.addEventListener('mosto:login-success', onUserChanged)
   window.addEventListener('mosto:user-updated', onUserChanged)
   window.addEventListener('mosto:winery-renamed', onWineryRenamed)
-  window.addEventListener('mosto:auth-expired', handleLogout)
+  window.addEventListener('mosto:auth-expired', sessionExpired)
 })
 
 function onUserChanged(e) {
@@ -113,7 +118,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('mosto:login-success', onUserChanged)
   window.removeEventListener('mosto:user-updated', onUserChanged)
   window.removeEventListener('mosto:winery-renamed', onWineryRenamed)
-  window.removeEventListener('mosto:auth-expired', handleLogout)
+  window.removeEventListener('mosto:auth-expired', sessionExpired)
 })
 
 const navSections = [
@@ -139,7 +144,7 @@ const navSections = [
     ]
   },
   {
-    title: 'Administración',
+    title: 'Administración', admin: true,
     items: [
       { id: '08', name: 'Usuarios y Roles', path: '/usuarios', icon: UsersRound },
       { id: '09', name: 'Configuración Viña', path: '/configuracion-empresa', icon: Building2 }
@@ -165,7 +170,7 @@ const navSections = [
 
     <!-- Menú de Navegación Organizado por Categorías -->
     <nav class="sidebar-nav" aria-label="Navegación principal">
-      <div v-for="(section, idx) in navSections" :key="idx" class="nav-section">
+      <div v-for="(section, idx) in navSections.filter(s => !s.admin || currentUser.company_admin)" :key="idx" class="nav-section">
         <div class="nav-section-title">{{ section.title }}</div>
         <router-link
           v-for="item in section.items"

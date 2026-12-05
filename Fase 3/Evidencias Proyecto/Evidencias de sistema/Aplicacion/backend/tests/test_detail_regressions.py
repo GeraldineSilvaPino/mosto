@@ -203,3 +203,22 @@ def test_float_payload_never_reverses_healthy_brix():
         assert sim.brix_final <= measured <= previous
         previous = measured
     assert previous == sim.brix_final
+
+
+def test_summary_preserves_missing_metadata_and_dates_across_years(client):
+    with SessionLocal() as db:
+        db.get(m.Cuba, 1).sector_cuba = None
+        process = db.get(m.ProcesoFermentacion, 1)
+        process.perfil_id = None
+        process.fecha_inicio = datetime(2025, 12, 20, tzinfo=timezone.utc)
+        process.fecha_estimada_fin = datetime(2026, 1, 19, tzinfo=timezone.utc)
+        stamp = datetime.now(timezone.utc) - timedelta(minutes=20)
+        db.add(m.LecturaTelemetria(dispositivo_id=1, fermentacion_id=1, timestamp=stamp,
+                                   temp_mosto=22, origen_dato="simulado_legacy", lectura_valida=True))
+        db.commit()
+    tank = client.get('/api/cubas/1').json()
+    assert tank['lote'] is None and tank['variedad'] is None and tank['ubicacion_en_bodega'] is None
+    assert tank['proceso_activo_id'] == 1 and tank['dias_estimados'] == 30
+    assert tank['fecha_estimada_fin'].startswith('2026-01-19')
+    assert datetime.fromisoformat(tank['ultima_lectura_timestamp']) == stamp
+    assert datetime.fromisoformat(tank['lectura_vigente_hasta']) == stamp + timedelta(minutes=15)

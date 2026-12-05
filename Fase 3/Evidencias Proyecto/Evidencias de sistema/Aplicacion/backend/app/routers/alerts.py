@@ -123,26 +123,16 @@ def _mapear_alerta_out(alerta: EventoAlerta) -> AlertaOut:
     # Determinar tipo de sensor involucrado
     if alerta.dispositivo and alerta.dispositivo.tipo_dispositivo:
         sensor_tipo = alerta.dispositivo.tipo_dispositivo
-    elif "temp" in alerta.tipo_alerta:
-        sensor_tipo = "DS18B20"
-    elif "ph" in alerta.tipo_alerta:
-        sensor_tipo = "PH-4502C"
-    elif "brix" in alerta.tipo_alerta or "tilt" in alerta.tipo_alerta:
-        sensor_tipo = "MPU-6050"
-    elif "parada" in alerta.tipo_alerta or "ia" in alerta.tipo_alerta:
-        sensor_tipo = "Modelo IA (ML)"
-    else:
-        sensor_tipo = "Sensor IoT"
-
     # Determinar nombre del operador que atendió la alerta
     if alerta.atendida_por:
-        operador_nombre = alerta.operador.nombre if alerta.operador else f"Operador #{alerta.atendida_por}"
+        operador_nombre = alerta.operador.nomb_compl if alerta.operador else f"Operador #{alerta.atendida_por}"
 
     titulo, descripcion = _construir_titulo_descripcion(alerta)
     resolvedor = alerta.resolvedor
 
     return AlertaOut(
         id=alerta.id,
+        bodega_id=alerta.fermentacion.cuba.bodega_id if cuba_id else None,
         resuelta_por=alerta.resuelta_por,
         resolvedor_nombre=resolvedor.nomb_compl if resolvedor else None,
         version_regla=alerta.version_regla, origen=alerta.origen,
@@ -357,6 +347,7 @@ def exportar_bitacora_alertas_csv(
         media_type="text/csv",
         headers={
             "Content-Type": "text/csv; charset=utf-8",
+            "X-Total-Rows": str(len(alertas)),
             "Content-Disposition": f'attachment; filename="{nombre_archivo}"'
         }
     )

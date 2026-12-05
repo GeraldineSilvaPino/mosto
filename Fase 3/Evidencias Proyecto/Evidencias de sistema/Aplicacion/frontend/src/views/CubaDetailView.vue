@@ -20,6 +20,7 @@
  *    amigable sin romper la vista ni Chart.js).
  * 6. Sincronización bidireccional con Vue Router (/cubas/:id) y selector de cubas.
  */
+import { lecturaVigente, useRelojMonitor } from '../services/frescura'
 import { ref, computed, onMounted, watch, nextTick, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
@@ -47,6 +48,7 @@ import {
 
 import { Chart as ChartJS, registerables } from 'chart.js'
 import TankSilhouette from '../components/TankSilhouette.vue'
+import authService from '../services/authService'
 import cubaService from '../services/cubaService'
 import { telemetryPoints } from '../utils/telemetryChart'
 import alertService from '../services/alertService'
@@ -66,6 +68,9 @@ const router = useRouter()
 // ==========================================
 const cubasDisponibles = ref([])
 const cuba = ref(null)
+const rolBodega = computed(() => authService.obtenerUsuarioSesion()?.memberships?.find(
+  m => m.bodega_id === cuba.value?.bodega_id)?.role)
+const puedeOperar = computed(() => ['admin', 'enologo', 'operador'].includes(rolBodega.value))
 const historico = ref(null)
 const alertasCuba = ref([])
 const processToolsOpen = ref(false)
@@ -101,6 +106,9 @@ const isRestoringNormality = ref(false)
 const iaToastMessage = ref('')
 
 const prediccionML = computed(() => {
+  if (cuba.value?.ultima_lectura_timestamp && !vigente.value) {
+    return { estado_ia: 'SIN_DATOS_RECIENTES', riesgo_pct: null, mensaje: 'Estimación en espera de una lectura reciente.' }
+  }
   return (
     cuba.value?.prediccion_ml || {
       riesgo_pct: null,
@@ -328,22 +336,23 @@ const cubaVariedad = computed(() => {
 const cubaLote = computed(() => {
   if (!cuba.value) return '--'
   if (!tieneProcesoActivo.value) return 'Cuba Disponible'
-  return cuba.value.lote || 'Sin lote'
+  return cuba.value.lote || 'Proceso #' + cuba.value.proceso_activo_id
 })
 
 const diaFermentacion = computed(() => {
   if (!tieneProcesoActivo.value) return null
-  return cuba.value?.dia_fermentacion || 1
+  return cuba.value?.dia_fermentacion ?? null
 })
 
-const diasEstimados = computed(() => {
-  return cuba.value?.dias_estimados || 14
-})
 
+
+const ahora = useRelojMonitor()
+const vigente = computed(() => lecturaVigente(cuba.value, ahora.value))
 const statusOperativo = computed(() => {
   if (!cuba.value) return 'loading'
   if (!tieneProcesoActivo.value) return 'disponible'
 
+  if (!vigente.value) return cuba.value.ultima_lectura_timestamp ? 'antigua' : 'no_evaluado'
   const temp = temperaturaActual.value
   const min = cuba.value.temp_min_perfil
   const max = cuba.value.temp_max_perfil
@@ -361,6 +370,8 @@ const statusLabel = computed(() => {
       return 'Disponible · Sin Fermentación Activa'
     case 'warning':
       return 'Alerta · Desviación de Parámetros'
+    case 'antigua':
+      return 'Lectura antigua · ' + new Date(cuba.value.ultima_lectura_timestamp).toLocaleString('es-CL')
     case 'optimal':
       return 'Temperatura en rango'
     case 'no_evaluado':
@@ -377,8 +388,11 @@ const rangoObjetivo = computed(() => {
   const { temp_min_perfil: min, temp_max_perfil: max } = cuba.value || {}
   return Number.isFinite(min) && Number.isFinite(max) ? `${min}–${max} °C` : null
 })
-const lecturaSimulada = computed(() => ['v2_simulado', 'simulado_legacy'].includes(cuba.value?.origen_ultima_lectura))
+const lecturaSimulada = computed(() => ['v2_simulado', 'simulado_legacy', 'simulacion_anomalia_ia', 'restauracion_normalidad'].includes(cuba.value?.origen_ultima_lectura))
+const fuenteLectura = computed(() => lecturaSimulada.value ? 'Telemetría simulada'
+  : cuba.value?.origen_ultima_lectura === 'v2_fisico' ? 'Telemetría física' : 'Telemetría')
 const desvioTermico = computed(() => {
+  if (!vigente.value) return null
   const t = cuba.value?.ultima_temperatura
   if (!Number.isFinite(t) || !rangoObjetivo.value) return null
   const { temp_min_perfil: min, temp_max_perfil: max } = cuba.value
@@ -386,7 +400,7 @@ const desvioTermico = computed(() => {
   if (t > max) return `${decimal(t - max)} °C sobre el máximo`
   return null
 })
-const alertReason = computed(() => desvioTermico.value
+const alertReason = computed(() => vigente.value && desvioTermico.value
   ? `Última lectura: ${decimal(cuba.value.ultima_temperatura)} °C · ${desvioTermico.value} del perfil.` : null)
 const tendenciaBrix = computed(() => {
   const p = prediccionML.value
@@ -471,7 +485,7 @@ const alertsList = computed(() => {
               second: '2-digit'
             })
           : 'En vivo',
-        text: `Lectura telemétrica actual: ${temperaturaActual.value.toFixed(1)}°C${
+        text: `Última lectura registrada: ${temperaturaActual.value.toFixed(1)}°C${
           brixActual.value !== null ? ` y ${brixActual.value.toFixed(1)} °Bx.` : '.'
         }`,
         type: 'normal'
@@ -1203,7 +1217,7 @@ onBeforeUnmount(() => {
         <div class="header-actions-row">
           <!-- Botón Iniciar Fermentación (Habilitado solo si cuba está 'disponible') -->
           <button
-            v-if="!tieneProcesoActivo"
+            v-if="puedeOperar && !tieneProcesoActivo"
             class="btn-lifecycle btn-lifecycle--start"
             :disabled="!estaDisponible"
             :title="estaDisponible ? 'Iniciar un nuevo ciclo de vendimia en esta cuba' : 'Esta cuba no está en estado disponible para iniciar una fermentación'"
@@ -1215,7 +1229,7 @@ onBeforeUnmount(() => {
 
           <!-- Botón Finalizar Fermentación (Disponible cuando hay proceso activo) -->
           <button
-            v-if="tieneProcesoActivo"
+            v-if="puedeOperar && tieneProcesoActivo"
             class="btn-lifecycle btn-lifecycle--finish"
             @click="abrirModalFinalizar"
             title="Finalizar proceso activo y liberar la cuba"
@@ -1245,14 +1259,15 @@ onBeforeUnmount(() => {
             :class="{
               'status-pill--optimal': statusOperativo === 'optimal',
               'status-pill--warning': statusOperativo === 'warning',
-              'status-pill--neutral': statusOperativo === 'disponible' || statusOperativo === 'loading'
+              'status-pill--neutral': ['disponible', 'loading', 'antigua', 'no_evaluado'].includes(statusOperativo)
             }"
           >
             <span class="status-dot"></span>
             <span>{{ statusLabel }}</span>
           </div>
           <span v-if="tieneProcesoActivo">
-            Día {{ diaFermentacion }} de aprox. {{ diasEstimados }} días
+            <template v-if="diaFermentacion != null">Día {{ diaFermentacion }} · </template>
+            {{ cuba.fecha_estimada_fin ? 'Fin previsto ' + new Date(cuba.fecha_estimada_fin).toLocaleDateString('es-CL') : 'Sin fecha prevista de fin' }}
           </span>
           <span v-else class="days-tracker--empty">
             Sin proceso activo en curso
@@ -1290,7 +1305,7 @@ onBeforeUnmount(() => {
       <div class="metric-card" :class="{ 'card-flash': flashUpdate }">
         <div class="metric-card-top">
           <div>
-            <span class="sensor-tag">Sensor DS18B20</span>
+            <span class="sensor-tag">{{ fuenteLectura }}</span>
             <h3 class="metric-title">Temperatura del Mosto</h3>
           </div>
           <div class="metric-icon metric-icon-temp">
@@ -1329,7 +1344,7 @@ onBeforeUnmount(() => {
       <div class="metric-card" :class="{ 'card-flash': flashUpdate }">
         <div class="metric-card-top">
           <div>
-            <span class="sensor-tag">Sensor MPU-6050</span>
+            <span class="sensor-tag">{{ fuenteLectura }}</span>
             <h3 class="metric-title">Brix aparente</h3>
           </div>
           <div class="metric-icon metric-icon-brix">
@@ -1352,7 +1367,7 @@ onBeforeUnmount(() => {
       <div class="metric-card">
         <div class="metric-card-top">
           <div>
-            <span class="sensor-tag">Sensor PH-4502C</span>
+            <span class="sensor-tag">{{ fuenteLectura }}</span>
             <h3 class="metric-title">Acidez del mosto</h3>
           </div>
           <div class="metric-icon metric-icon-ph"><FlaskConical :size="22" /></div>
@@ -1482,7 +1497,7 @@ onBeforeUnmount(() => {
             No se han registrado lecturas en la ventana seleccionada ({{ activeTimeRangeLabel }}).
           </p>
           <button
-            v-if="estaDisponible"
+            v-if="puedeOperar && estaDisponible"
             class="btn-lifecycle btn-lifecycle--start empty-state-btn"
             @click="abrirModalIniciar"
           >
@@ -1506,6 +1521,7 @@ onBeforeUnmount(() => {
             <dt>Última temperatura</dt>
             <dd>{{ Number.isFinite(cuba?.ultima_temperatura) ? decimal(cuba.ultima_temperatura) + ' °C' : 'Sin lectura' }}
               <strong v-if="desvioTermico" class="thermal-deviation"> · {{ desvioTermico }}</strong>
+              <span v-else-if="!vigente && cuba?.ultima_lectura_timestamp"> · Lectura antigua</span>
               <span v-else-if="rangoObjetivo && Number.isFinite(cuba?.ultima_temperatura)"> · Dentro del rango</span>
             </dd>
             <dd class="profile-note">Rango objetivo del perfil · {{ rangoObjetivo || 'Sin configurar' }}<template v-if="cuba?.nombre_perfil_aplicado"> · {{ cuba.nombre_perfil_aplicado }}</template><template v-if="lecturaSimulada"> · Aplicado a esta simulación</template></dd>
@@ -1515,7 +1531,7 @@ onBeforeUnmount(() => {
             <dd>{{ tendenciaBrix || 'Datos insuficientes para calcular la tendencia' }}</dd>
           </div>
         </dl>
-        <details v-if="prediccionML.metodo === 'legacy_experimental' && cuba?.origen_ultima_lectura !== 'v2_fisico'" class="ml-demo">
+        <details v-if="rolBodega === 'admin' && prediccionML.metodo === 'legacy_experimental' && cuba?.origen_ultima_lectura !== 'v2_fisico'" class="ml-demo">
           <summary>Escenarios de demostración</summary>
           <div class="ml-actions">
             <button :disabled="isSimulatingAnomaly || isRestoringNormality" @click="ejecutarSimularAnomalia">{{ isSimulatingAnomaly ? 'Cargando…' : 'Cargar desviación' }}</button>

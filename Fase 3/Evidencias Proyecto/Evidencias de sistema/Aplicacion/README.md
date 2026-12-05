@@ -2,6 +2,8 @@
 
 La instalación principal ejecuta el frontend Vue, la API FastAPI, el monitor de sensores y cinco emisores virtuales en Docker. La API persiste las lecturas en Supabase. La demo local usa su propio PostgreSQL en Docker.
 
+El [plan de cierre y guion de cinco minutos](backend/docs/CIERRE_MVP.md) incluye un ensayo local con las cinco cubas v2 y una incidencia reproducible.
+
 ## Arranque con Supabase
 
 La instalación actual ya tiene su configuración. Ejecutar los comandos desde `C:\mosto\Fase 3\Evidencias Proyecto\Evidencias de sistema\Aplicacion`. En una instalación nueva, copiar `.env.operacion.example` a `.env.operacion`. Configurar la URL de la cuenta SQL dedicada a FastAPI y una clave JWT aleatoria (por ejemplo, generar 32 bytes con `python -c "import secrets; print(secrets.token_hex(32))"`). La cuenta necesita permisos y políticas sobre las tablas de MOSTO. La conexión usa el certificado público de Supabase incluido en `supabase-ca.crt` para verificar el servidor. Para usar otro certificado del proyecto, asignar su ruta a `MOSTO_CA_FILE` antes de ejecutar Compose. [Certificado distribuido por Supabase](https://github.com/supabase/cli/blob/v2.50.0/internal/gen/types/templates/prod-ca-2021.crt) · [Configuración TLS de Supabase](https://supabase.com/docs/guides/platform/ssl-enforcement)

@@ -60,6 +60,7 @@ watch(() => [props.alert?.id, props.revision, props.alert?.estado, interventions
         </template>
         <div><dt>Inicio observado</dt><dd>{{ date(alert.inicio_condicion) }}</dd></div>
         <div><dt>Disponible en plataforma</dt><dd>{{ date(alert.timestamp) }}</dd></div>
+        <div><dt>Recuperación observada</dt><dd>{{ alert.fin_condicion ? date(alert.fin_condicion) : 'Sin recuperación registrada' }}</dd></div>
         <div><dt>Última observación evaluada</dt><dd>{{ date(alert.ultima_observacion) }}</dd></div>
         <div><dt>Regla</dt><dd>{{ alert.version_regla }}</dd></div>
       </dl>

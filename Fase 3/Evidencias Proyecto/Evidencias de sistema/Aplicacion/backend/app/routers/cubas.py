@@ -27,6 +27,7 @@ from app.models import (
 from app.models import MensajeTelemetria
 from app.schemas import CubaOut, LecturaOut, HistoricoCubaOut, MLPredictionOut, SimulacionAnomaliaOut
 from app.services.ml_service import evaluar_riesgo_parada_cuba, evaluar_proceso_cinetica, ventana_modelo_legacy
+from app.services.monitoring import SILENCE_SECONDS
 from app.services.rules_engine import rules_engine
 from app.services.profile_versions import effective_profile
 from app.services.telemetry_v2 import aware, utc_now
@@ -160,31 +161,34 @@ def _mapear_cuba_out(
             if proceso_activo.perfil.cepa:
                 variedad = proceso_activo.perfil.cepa.nombre_variedad
         
-        if not variedad:
-            variedad = "Cabernet Sauvignon"
 
         if proceso_activo.fecha_inicio:
             delta_dias = (datetime.utcnow().date() - proceso_activo.fecha_inicio.date()).days
             dia_ferm = max(1, delta_dias + 1)
-        else:
-            dia_ferm = 1
 
+
+    inicio = proceso_activo.fecha_inicio if proceso_activo else None
+    fin = proceso_activo.fecha_estimada_fin if proceso_activo else None
+    # Telemetría v2 proyecta los relojes acelerados al instante real de entrega esperado.
+    lectura_en = aware(ultima_lectura.timestamp) if ultima_lectura else None
     return CubaOut(
         id=c.id,
+        bodega_id=c.bodega_id,
         codigo_cuba=c.codigo,
         nombre=f"Cuba {c.codigo}",
         capacidad_lts=float(c.cap_litros) if c.cap_litros is not None else None,
-        ubicacion_en_bodega=c.sector_cuba or "Sector Principal",
+        ubicacion_en_bodega=c.sector_cuba,
         estado_operativo=c.estado_operativo or "disponible",
         
         # Datos del proceso
         proceso_activo_id=proceso_activo.id if proceso_activo else None,
         perfil_activo_id=proceso_activo.perfil_id if proceso_activo else None,
         variedad=variedad,
-        lote=f"Lote {proceso_activo.id}-2026" if proceso_activo else None,
+        lote=None,
         volumen_actual_lts=float(proceso_activo.volumen_litros) if proceso_activo and proceso_activo.volumen_litros else None,
         dia_fermentacion=dia_ferm,
-        dias_estimados=14,
+        dias_estimados=(fin.date() - inicio.date()).days if fin and inicio else None,
+        fecha_estimada_fin=aware(fin) if fin else None,
         nombre_perfil_aplicado=nombre_perfil,
         origen_ultima_lectura=ultima_lectura.origen_dato if ultima_lectura else None,
         temp_min_perfil=temp_min,
@@ -194,7 +198,8 @@ def _mapear_cuba_out(
         ultima_temperatura=float(ultima_lectura.temp_mosto) if ultima_lectura and ultima_lectura.temp_mosto is not None else None,
         ultimos_brix=float(ultima_lectura.brix) if ultima_lectura and ultima_lectura.brix is not None else None,
         ultimo_ph=float(ultima_lectura.ph) if ultima_lectura and ultima_lectura.ph is not None else None,
-        ultima_lectura_timestamp=ultima_lectura.timestamp if ultima_lectura else None,
+        ultima_lectura_timestamp=lectura_en,
+        lectura_vigente_hasta=lectura_en + timedelta(seconds=SILENCE_SECONDS) if lectura_en else None,
 
         # Predicción IA / ML
         prediccion_ml=prediccion_ml

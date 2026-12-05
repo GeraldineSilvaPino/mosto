@@ -443,3 +443,56 @@ def test_winery_cold_start_and_restart_show_five_scores(client, tmp_path):
             assert prediction["metodo"] == "temporal_experimental"
             assert 0 <= prediction["riesgo_pct"] <= 100
             assert prediction["ultima_muestra_ml"] is not None
+
+
+def test_winery_horizon_key_rotation_and_next_process(client, tmp_path, monkeypatch):
+    from contextlib import closing
+    from app.demo_seed import seed_demo
+    from app.simulation import winery
+
+    class HaceNoventaDias(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.now(tz) - timedelta(days=91)
+
+    monkeypatch.setattr(winery, "datetime", HaceNoventaDias)
+    with SessionLocal() as db:
+        seed_demo(db, "test-only-password-2026", tank_count=0, quick_logins=False)
+        fleet, keys = winery.create_winery_fleet(db, db.query(m.Bodega).one(),
+            db.query(m.PerfilFermentacion).one(), db.query(m.TipoMaterialCuba).first(),
+            db.query(m.ModeloDispositivo).first(), db.query(m.Usuario).one())
+        db.commit()
+    device = fleet.devices[0]
+    actor = APISender(client)
+    base = f"/api/dispositivos/{device.device_id}"
+    original = device.simulation.process_id
+    assert actor.verify(device, keys[device.key_env])[0] == 401
+    issued = client.post(base + "/credenciales", json={"source": "simulado", "label": "Ensayo de rotación"})
+    assert issued.status_code == 201, issued.text
+    keys[device.key_env] = issued.json()["token"]
+
+    final = device.model_copy(update={"first_sequence": 720 * 12})
+    config = fleet.model_copy(update={"devices": [final]})
+    state = tmp_path / "emitter.sqlite"
+    with closing(Worker(config, state, actor, keys)) as worker:
+        assert worker.tick() == 1
+        assert worker.tick() == 0
+        assert worker.statuses()[0]["status"] == "completed"
+
+    assert client.patch(f"/api/procesos/{original}/finalizar", json={"motivo": "Fin de trayectoria"}).is_success
+    new = client.post("/api/procesos/iniciar", json={"cuba_id": 1, "perfil_id": 1,
+                      "volumen_litros": 8000, "dias_estimados": 30})
+    assert new.status_code == 201, new.text
+    recipe = device.simulation.model_dump(mode="json")
+    recipe.update(process_id=new.json()["id"], process_start=new.json()["fecha_inicio"], seed=2001)
+    calibration = client.post(base + "/calibraciones", json={"version": "sucesor-1", "method": "synthetic_identity",
+                              "valid_from": recipe["process_start"], "simulation": recipe})
+    assert calibration.status_code == 201, calibration.text
+    next_device = device.model_copy(update={"calibration_id": calibration.json()["calibration_id"],
+                                             "first_sequence": 0, "simulation": SimulationSpec.model_validate(recipe)})
+    with closing(Worker(fleet.model_copy(update={"devices": [next_device]}), tmp_path / "sucesor.sqlite", actor, keys)) as worker:
+        assert worker.tick() == 1
+    assert client.get(f"/api/procesos/{original}").json()["estado"] == "finalizada"
+    with SessionLocal() as db:
+        assert db.query(m.MensajeTelemetria).filter_by(fermentacion_id=original).count() == 1
+        assert db.query(m.MensajeTelemetria).filter_by(fermentacion_id=recipe["process_id"]).count() == 1

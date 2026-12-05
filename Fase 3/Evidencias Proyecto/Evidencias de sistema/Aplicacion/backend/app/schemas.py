@@ -107,6 +107,7 @@ class MLPredictionOut(BaseModel):
 
 
 class CubaOut(BaseModel):
+    bodega_id: Optional[int] = None
     id: int
     codigo_cuba: str
     nombre: Optional[str] = None
@@ -123,7 +124,9 @@ class CubaOut(BaseModel):
     lote: Optional[str] = None
     volumen_actual_lts: Optional[float] = None
     dia_fermentacion: Optional[int] = None
-    dias_estimados: Optional[int] = 14
+    dias_estimados: Optional[int] = None
+    fecha_estimada_fin: Optional[datetime] = None
+    lectura_vigente_hasta: Optional[datetime] = None
     temp_min_perfil: Optional[float] = None
     temp_max_perfil: Optional[float] = None
     
@@ -198,6 +201,7 @@ class AlertasMetricasOut(BaseModel):
 
 
 class AlertaOut(BaseModel):
+    bodega_id: Optional[int] = None
     resuelta_por: Optional[int] = None
     resolvedor_nombre: Optional[str] = None
     version_regla: Optional[str] = None
@@ -458,6 +462,10 @@ class UsuarioCreateIn(BaseModel):
     password: str = Field(..., min_length=12, max_length=256)
     phone: Optional[str] = None
     bodega_id: Optional[int] = Field(None, example=5)
+
+
+class UsuarioPasswordIn(BaseModel):
+    password: str = Field(..., min_length=12, max_length=256)
 
 
 class UsuarioUpdateRolIn(BaseModel):

@@ -42,6 +42,7 @@ import {
   ArrowUpDown,
   RefreshCw
 } from 'lucide-vue-next'
+import authService from '../services/authService'
 import alertService from '../services/alertService'
 import binnacleService from '../services/binnacleService'
 import EpisodeEvidence from '../components/EpisodeEvidence.vue'
@@ -66,6 +67,7 @@ const evidenceRevision = ref(0)
 const isExporting = ref(false)
 const resolveError = ref(null)
 const resolutionNoteInput = ref('')
+const toastError = ref(false)
 const toastMessage = ref('')
 
 // Métricas de Auditoría calculadas por el Backend (Fórmula oficial MTTR)
@@ -146,17 +148,7 @@ function mapBackendAlertToAudit(dto) {
     resolutionLabel = 'En Protocolo'
   }
 
-  // Sensor
-  let sensorType = 'DS18B20'
-  let sensorName = 'Sonda Térmica Central'
-  const rawType = (dto.sensor_tipo || dto.tipo_alerta || '').toUpperCase()
-  if (rawType.includes('MPU') || rawType.includes('BRIX') || rawType.includes('FLOTADOR')) {
-    sensorType = 'MPU-6050'
-    sensorName = 'Cápsula Flotante Inclinómetro'
-  } else if (rawType.includes('PH')) {
-    sensorType = 'PH-4502C'
-    sensorName = 'Sonda de pH Analógica'
-  }
+  const sensorType = dto.sensor_tipo || 'Sin dispositivo registrado'
 
   // Tiempo de resolución en minutos si está resuelta
   let resolutionTimeMin = null
@@ -193,19 +185,18 @@ function mapBackendAlertToAudit(dto) {
     })
   }
 
-  const cubaCode = dto.cuba_codigo || (dto.cuba_id ? `CB-${String(dto.cuba_id).padStart(2, '0')}` : 'CB-01')
+  const cubaCode = dto.cuba_codigo || (dto.cuba_id ? `CB-${String(dto.cuba_id).padStart(2, '0')}` : 'Sin cuba vinculada')
   const cubaName = dto.cuba_nombre || `Cuba ${cubaCode}`
 
   return {
     id: `INC-${String(dto.id).padStart(4, '0')}`,
     rawId: dto.id,
-    cubaId: String(dto.cuba_id || '1'),
+    cubaId: String(dto.cuba_id ?? ''),
     cubaCode,
     cubaName,
     variety: dto.variedad || 'Sin variedad registrada',
     lot: dto.fermentacion_id ? `Proceso #${dto.fermentacion_id}` : 'Sin proceso vinculado',
     sensorType,
-    sensorName,
     severity,
     severityLabel,
     title: dto.titulo || (dto.tipo_alerta ? `Alerta: ${dto.tipo_alerta.replace(/_/g, ' ')}` : 'Desvío enológico'),
@@ -380,7 +371,7 @@ const filteredLogs = computed(() => {
     }
 
     // Rango de fechas (presets)
-    if (datePreset.value === 'vintage' && new Date(item.detectedAtRaw).getFullYear() !== 2026) return false
+    if (datePreset.value === 'vintage' && new Date(item.detectedAtRaw).getFullYear() !== new Date().getFullYear()) return false
     if (datePreset.value === '7d') {
       const age = Date.now() - new Date(item.detectedAtRaw).getTime()
       if (!Number.isFinite(age) || age < 0 || age > 7 * 86400000) return false
@@ -431,7 +422,8 @@ const cubasAvailable = computed(() => {
 // ==========================================
 // ACCIONES Y RESOLUCIÓN DE INCIDENCIAS
 // ==========================================
-function showToast(msg) {
+function showToast(msg, error = false) {
+  toastError.value = error
   toastMessage.value = msg
   setTimeout(() => {
     toastMessage.value = ''
@@ -499,6 +491,10 @@ async function saveFollowupNote() {
   }
 }
 
+const puedeOperar = computed(() => authService.obtenerUsuarioSesion()?.memberships?.some(
+  m => m.bodega_id === selectedIncident.value?.raw.bodega_id && ['admin', 'enologo', 'operador'].includes(m.role)
+))
+
 async function resolveIncident() {
   if (!selectedIncident.value || isSaving.value) return
 
@@ -531,39 +527,20 @@ async function resolveIncident() {
   }
 }
 
-// Exportación a CSV oficial (GET /api/alertas/exportar) con feedback y fallback resiliente
-async function exportToCSV() {
+async function exportarHistorial() {
   if (isExporting.value) return
   isExporting.value = true
   try {
-    if (searchQuery.value.trim() || datePreset.value !== 'all' || filterSeverity.value === 'danger') {
-      exportToCSVClientFallback()
-      return
-    }
-    const params = {}
-    if (filterCuba.value !== 'all') {
-      params.cuba_id = filterCuba.value
-    }
-    if (filterSeverity.value !== 'all') {
-      params.severidad = filterSeverity.value === 'danger' ? 'critica' : (filterSeverity.value === 'warning' ? 'media' : 'baja')
-    }
-    if (filterResolution.value !== 'all') {
-      if (filterResolution.value === 'resolved') params.estado = 'resuelta'
-      else if (filterResolution.value === 'mitigated') params.estado = 'atendida'
-      else if (filterResolution.value === 'pending') params.estado = 'pendiente'
-    }
-    const result = await alertService.exportarCsv(params)
-    const exportedFilename = result?.filename || 'bitacora_alertas_export.csv'
-    showToast(`Bitácora exportada exitosamente (${exportedFilename}).`)
-  } catch (err) {
-    console.warn('Fallo exportación remota CSV, utilizando exportación cliente fallback:', err)
-    exportToCSVClientFallback()
+    const result = await alertService.exportarCsv()
+    showToast('Historial completo exportado' + (result.count != null ? ' · ' + result.count + ' filas.' : '.'))
+  } catch {
+    showToast('Falló la descarga del historial completo. Vuelve a intentarlo.', true)
   } finally {
     isExporting.value = false
   }
 }
 
-function exportToCSVClientFallback() {
+function exportarSeleccion() {
   const headers = [
     'ID Incidencia',
     'Fecha Deteccion',
@@ -582,7 +559,7 @@ function exportToCSVClientFallback() {
 
   const rows = filteredLogs.value.map(i => [
     i.id,
-    i.detectedAt,
+    i.detectedAtRaw,
     i.cubaCode,
     i.variety,
     i.lot,
@@ -598,10 +575,10 @@ function exportToCSVClientFallback() {
   const quote = value => '"' + String(value).replaceAll('"', '""') + '"'
   const csvContent = '\uFEFF' + [headers, ...rows].map(row => row.map(quote).join(',')).join('\r\n')
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
-  const fallbackName = `bitacora_alertas_export_${new Date().toISOString().slice(0, 10)}.csv`
+  const fallbackName = `seleccion_alertas_${new Date().toISOString().slice(0, 10)}.csv`
   alertService.descargarBlob(blob, fallbackName)
 
-  showToast('Informe de auditoría exportado exitosamente en formato CSV.')
+  showToast(`Selección exportada · ${rows.length} filas con los filtros actuales.`)
 }
 </script>
 
@@ -609,8 +586,8 @@ function exportToCSVClientFallback() {
   <div class="view-container alerts-audit-view">
     <!-- Toast Flotante -->
     <transition name="toast-fade">
-      <div v-if="toastMessage" class="toast-popup">
-        <CheckCircle2 :size="16" />
+      <div v-if="toastMessage" class="toast-popup" :role="toastError ? 'alert' : 'status'">
+        <component :is="toastError ? AlertTriangle : CheckCircle2" :size="16" />
         <span>{{ toastMessage }}</span>
       </div>
     </transition>
@@ -619,7 +596,8 @@ function exportToCSVClientFallback() {
       <div><h1>Auditoría</h1><p>Incidencias y resoluciones de la bodega</p></div>
       <div class="head-actions">
         <button class="action" @click="loadData(true)" :disabled="isLoading"><RefreshCw :size="15" :class="{'spin-anim':isLoading}"/>Actualizar</button>
-        <button class="action primary" @click="exportToCSV" :disabled="isExporting || (!auditLogs.length && isLoading)"><Download :size="15"/>{{ isExporting ? 'Exportando…' : 'Exportar CSV' }}</button>
+        <button class="action" @click="exportarSeleccion" :disabled="!hasLoadedLogs || !filteredLogs.length">CSV selección ({{ filteredLogs.length }})</button>
+        <button class="action primary" @click="exportarHistorial" :disabled="isExporting"><Download :size="15"/>{{ isExporting ? 'Exportando…' : 'CSV histórico completo' }}</button>
       </div>
     </header>
     <p v-if="metricsError" role="alert" class="audit-load-error">{{ metricsError }}</p>
@@ -633,7 +611,7 @@ function exportToCSVClientFallback() {
         <p v-if="metricas.total_alertas != null">{{ metricas.total_resueltas }} de {{ metricas.total_alertas }} incidencias resueltas</p>
       </div>
       <div class="balance-body">
-        <label class="scope"><span>Historial completo de</span><span class="scope-picker"><select v-model="filterCuba" aria-label="Cuba"><option value="all">Todas las cubas</option><option v-for="c in cubasAvailable" :key="c.id" :value="c.id">{{ c.code }}</option></select><ChevronDown :size="15" aria-hidden="true"/></span></label>
+        <label class="scope"><span>Historial de</span><span class="scope-picker"><select v-model="filterCuba" aria-label="Cuba"><option value="all">Todas las cubas</option><option v-for="c in cubasAvailable" :key="c.id" :value="c.id">{{ c.code }}</option></select><ChevronDown :size="15" aria-hidden="true"/></span></label>
         <dl><div><dt>Alertas activas</dt><dd>{{ displayMetric(metricas.alertas_activas) }}</dd></div><div><dt>Críticas activas</dt><dd>{{ displayMetric(metricas.alertas_criticas) }}</dd></div><div><dt>Tiempo medio de resolución</dt><dd>{{ displayMetric(metricas.mttr_promedio_minutos) }} <small v-if="metricas.mttr_promedio_minutos != null">min</small></dd></div></dl>
       </div>
     </section>
@@ -649,11 +627,12 @@ function exportToCSVClientFallback() {
           <strong>{{ hasLoadedLogs ? pendingCount : '—' }}</strong>
         </button>
       </header>
+      <p class="journal-window">La selección incluye las 500 incidencias más recientes y las anteriores que siguen abiertas. El CSV histórico incluye todas las fechas y cubas autorizadas.</p>
       <div class="journal-filters" :class="{expanded: filtersOpen}">
         <label class="journal-search"><Search :size="16"/><input v-model="searchQuery" aria-label="Buscar incidencias" type="search" placeholder="Buscar en el registro"></label>
         <button type="button" class="filter-toggle action" :aria-expanded="filtersOpen" aria-controls="audit-filters" @click="filtersOpen = !filtersOpen"><Filter :size="14"/>Filtros<span v-if="journalFilterCount"> ({{ journalFilterCount }})</span></button>
         <div id="audit-filters" class="filter-options">
-        <select aria-label="Periodo" v-model="datePreset"><option value="all">Todo el periodo</option><option value="7d">Últimos 7 días</option><option value="vintage">Temporada 2026</option></select>
+        <select aria-label="Periodo" v-model="datePreset"><option value="all">Todo el periodo</option><option value="7d">Últimos 7 días</option><option value="vintage">Año en curso</option></select>
         <select aria-label="Severidad" v-model="filterSeverity"><option value="all">Toda severidad</option><option value="danger">Críticas y altas</option><option value="warning">Advertencias</option><option value="info">Informativas</option></select>
         <select aria-label="Resolución" v-model="filterResolution"><option value="all">Toda resolución</option><option value="pending">Pendiente</option><option value="mitigated">En protocolo</option><option value="resolved">Resuelta</option></select>
         </div>
@@ -711,7 +690,7 @@ function exportToCSVClientFallback() {
 
         <!-- Cuerpo del Modal -->
         <div class="modal-body">
-          <div v-if="selectedIncident.resolutionType === 'pending'" class="attendance">
+          <div v-if="puedeOperar && selectedIncident.resolutionType === 'pending'" class="attendance">
             <button class="action primary" :disabled="isSaving" @click="attendIncident">
               <Check :size="15" aria-hidden="true"/>{{ isAttending ? 'Registrando…' : 'Atender incidencia' }}
             </button>
@@ -722,7 +701,7 @@ function exportToCSVClientFallback() {
           </p>
           <EpisodeEvidence class="audit-evidence" :alert="selectedIncident.raw" :revision="evidenceRevision">
             <template #note-editor>
-              <details v-if="selectedIncident.raw.fermentacion_id" class="followup-editor">
+              <details v-if="puedeOperar && selectedIncident.raw.fermentacion_id" class="followup-editor">
                 <summary>Añadir nota de seguimiento</summary>
                 <form @submit.prevent="saveFollowupNote">
                   <label>Observación de seguimiento
@@ -732,7 +711,7 @@ function exportToCSVClientFallback() {
                   <button type="submit" :disabled="isSaving || followupNote.trim().length < 2">{{ isSavingNote ? 'Guardando…' : 'Guardar nota' }}</button>
                 </form>
               </details>
-              <p v-else>Las notas de bitácora requieren un proceso vinculado a la incidencia.</p>
+              <p v-else-if="!selectedIncident.raw.fermentacion_id">Las notas de bitácora requieren un proceso vinculado a la incidencia.</p>
             </template>
           </EpisodeEvidence>
           <!-- Datos del Tanque e Instalación -->
@@ -746,8 +725,8 @@ function exportToCSVClientFallback() {
               <strong class="meta-box-val">{{ selectedIncident.lot }}</strong>
             </div>
             <div class="meta-box">
-              <span class="meta-box-label">Sensor Físico:</span>
-              <strong class="meta-box-val">{{ selectedIncident.sensorType }} ({{ selectedIncident.sensorName }})</strong>
+              <span class="meta-box-label">Dispositivo registrado:</span>
+              <strong class="meta-box-val">{{ selectedIncident.sensorType }}</strong>
             </div>
             <div class="meta-box">
               <span class="meta-box-label">Tiempo de resolución</span>
@@ -786,7 +765,7 @@ function exportToCSVClientFallback() {
 
           <!-- Caso 2: Incidencia activa/pendiente -> Formulario para Resolver Incidencia -->
           <div
-            v-else
+            v-else-if="puedeOperar"
             class="resolve-section"
           >
             <div class="resolve-section-header">
@@ -836,7 +815,7 @@ function exportToCSVClientFallback() {
             Cerrar Ficha
           </button>
           <button
-            v-if="selectedIncident.status !== 'resolved' && selectedIncident.resolutionType !== 'resolved'"
+            v-if="puedeOperar && selectedIncident.status !== 'resolved' && selectedIncident.resolutionType !== 'resolved'"
             class="btn-resolve"
             :disabled="isSaving"
             @click="resolveIncident"
@@ -851,6 +830,7 @@ function exportToCSVClientFallback() {
 </template>
 
 <style scoped>
+.journal-window { margin: 0 21px 12px; font-size: .85rem; }
 .audit-load-error { padding: 12px; color: #92400e; background: #fffbeb; border: 1px solid #f59e0b; border-radius: 8px; }
 /* =========================================
    ESTILOS DE HISTORIAL DE ALERTAS / AUDITORÍA

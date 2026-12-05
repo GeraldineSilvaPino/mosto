@@ -38,6 +38,10 @@ export const userService = {
   /**
    * Activa o suspende el acceso de un usuario.
    */
+  restablecerPassword(id, password) {
+    return apiClient.patch(`/api/usuarios/${id}/password`, { password }).then(res => res.data)
+  },
+
   actualizarEstado(id, active) {
     return apiClient.patch(`/api/usuarios/${id}/estado`, { active }).then((res) => res.data)
   },

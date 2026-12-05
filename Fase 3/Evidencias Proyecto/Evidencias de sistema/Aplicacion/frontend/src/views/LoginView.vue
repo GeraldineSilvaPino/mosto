@@ -1,11 +1,12 @@
 <script setup>
 import { computed, nextTick, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ArrowRight, Eye, EyeOff, Loader2 } from 'lucide-vue-next'
 import AuthLayout from '../layouts/AuthLayout.vue'
 import authService from '../services/authService'
 
 const router = useRouter()
+const route = useRoute()
 const form = reactive({ email: '', password: '', rememberMe: false })
 const touched = reactive({ email: false, password: false })
 const emailInput = ref(null)
@@ -60,7 +61,10 @@ async function handleLogin() {
   isLoading.value = true
   try {
     await authService.login(form)
-    await router.push('/')
+    const target = route.query.redirect
+    const internal = typeof target === 'string' && target.startsWith('/') && !target.startsWith('//') && !target.includes('\\')
+    const resolved = internal ? router.resolve(target) : null
+    await router.replace(resolved?.matched.length && !resolved.meta.public ? resolved.fullPath : '/')
   } catch (error) {
     errorMessage.value = error.message || 'No se pudo iniciar sesión. Vuelve a intentarlo.'
   } finally {

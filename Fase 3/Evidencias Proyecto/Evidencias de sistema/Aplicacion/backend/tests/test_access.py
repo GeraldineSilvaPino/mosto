@@ -267,3 +267,29 @@ def test_flush_guards_cross_scope_references_and_historical_reparenting(tenants)
             db.flush()
         assert exc.value.status_code == 409
         db.rollback()
+
+
+def test_assisted_reset_checks_company_admin_and_changes_login(client, tenants):
+    payload = {"password": "nueva-clave-de-ensayo"}
+    as_user(client, tenants["member"])
+    assert client.patch("/api/usuarios/1/password", json=payload).status_code == 403
+    as_user(client, 1)
+    assert client.patch(f"/api/usuarios/{tenants['stranger']}/password", json=payload).status_code == 404
+    assert client.patch("/api/usuarios/1/password", json=payload).status_code == 200
+    login = {"email": "demo@example.invalid", "password": "test-only-password-2026"}
+    assert client.post("/api/auth/login", json=login).status_code == 401
+    assert client.post("/api/auth/login", json={**login, **payload}).status_code == 200
+
+
+def test_full_export_includes_resolved_alerts_beyond_view_window(client):
+    import csv
+    import io
+    with SessionLocal() as db:
+        db.add_all(m.EventoAlerta(fermentacion_id=1, dispositivo_id=1, tipo_alerta="temp_baja",
+                                  estado="resuelta") for _ in range(505))
+        db.commit()
+    page = client.get("/api/alertas", params={"limit": 500}).json()
+    full = client.get("/api/alertas/exportar")
+    rows = list(csv.reader(io.StringIO(full.content.decode("utf-8-sig"))))
+    assert len(page) == 500
+    assert int(full.headers["x-total-rows"]) == len(rows) - 1 >= 505

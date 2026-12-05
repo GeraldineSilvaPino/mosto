@@ -2,13 +2,16 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Activity, ArrowRight, ArrowUpRight, Check, ChevronRight, Cylinder, Droplets, LayoutGrid, ListFilter, RefreshCw, Thermometer, TriangleAlert } from 'lucide-vue-next'
+import { lecturaVigente, useRelojMonitor } from '../services/frescura'
 import TankAtlas from '../components/TankAtlas.vue'
 import cubaService from '../services/cubaService'
 
 const route = useRoute()
 const router = useRouter()
 const activeTab = ref('overview')
-const cubas = ref([])
+const recibidas = ref([])
+const ahora = useRelojMonitor()
+const cubas = computed(() => recibidas.value.map(({ item, previa }) => mapearCuba(item, previa)))
 const busy = ref(false)
 const error = ref('')
 const lastSync = ref(null)
@@ -42,7 +45,9 @@ function mapearCuba(item, previa) {
   const enUso = item.estado_operativo === 'en_uso'
   let estado = 'sin_datos'
   let diagnostico = 'Pendiente de lectura o perfil'
-  if (temperatura != null && tempMin != null && tempMax != null) {
+  const vigente = lecturaVigente(item, ahora.value)
+  if (item.ultima_lectura_timestamp && !vigente) diagnostico = 'Última lectura · ' + horaLectura(item.ultima_lectura_timestamp)
+  if (vigente && temperatura != null && tempMin != null && tempMax != null) {
     const desvio = Math.max(tempMin - temperatura, temperatura - tempMax)
     estado = desvio > 1.5 ? 'critico' : desvio > 0 ? 'advertencia' : 'normal'
     diagnostico = desvio <= 0 ? 'Dentro del perfil' : temperatura > tempMax
@@ -50,12 +55,12 @@ function mapearCuba(item, previa) {
   }
   const diferencia = temperatura != null && previa?.temperatura != null ? temperatura - previa.temperatura : 0
   return {
-    id: item.id, codigo: item.codigo_cuba || 'Cuba ' + item.id, variedad: item.variedad || '', lote: item.lote || '',
+    id: item.id, codigo: item.codigo_cuba || 'Cuba ' + item.id, variedad: item.variedad || '', lote: item.lote || (item.proceso_activo_id ? 'Proceso #' + item.proceso_activo_id : ''),
     temperatura, temperaturaTexto: medida(temperatura, '°C'), tempMin, tempMax, brix: numero(item.ultimos_brix),
     volumen, capacidad, llenado: volumen != null && volumen >= 0 && capacidad > 0 ? Math.round(100 * volumen / capacidad) : null,
-    estado, estadoLabel: estados[estado].label, diagnostico, enUso,
+    vigente, estado, estadoLabel: item.ultima_lectura_timestamp && !vigente ? 'Lectura antigua' : estados[estado].label, diagnostico, enUso,
     fase: enUso ? 'En fermentación' : item.estado_operativo === 'disponible' ? 'Disponible' : item.estado_operativo || 'Sin estado',
-    dia: item.dia_fermentacion, prediccion: item.prediccion_ml,
+    dia: item.dia_fermentacion, prediccion: vigente ? item.prediccion_ml : null,
     tendencia: diferencia > .05 ? 'En alza' : diferencia < -.05 ? 'En baja' : '',
     lectura: item.ultima_lectura_timestamp
   }
@@ -67,7 +72,7 @@ async function sincronizar() {
   try {
     const rows = await cubaService.listarCubas({ incluirPrediccion: lastSync.value !== null })
     const anteriores = new Map(cubas.value.map(c => [c.id, c]))
-    cubas.value = rows.map(item => mapearCuba(item, anteriores.get(item.id))).sort((a, b) => a.id - b.id)
+    recibidas.value = rows.slice().sort((a, b) => a.id - b.id).map(item => ({ item, previa: anteriores.get(item.id) }))
     lastSync.value = new Date()
     error.value = ''
   } catch (err) {
@@ -90,7 +95,7 @@ const seleccion = computed(() => {
 const porPrioridad = computed(() => [...seleccion.value].sort((a, b) => estados[a.estado].order - estados[b.estado].order || a.id - b.id))
 const riesgos = computed(() => porPrioridad.value.filter(enRiesgo))
 const metricas = computed(() => {
-  const lecturas = seleccion.value.map(c => c.temperatura).filter(t => t != null)
+  const lecturas = seleccion.value.filter(c => c.vigente).map(c => c.temperatura).filter(t => t != null)
   const evaluadas = seleccion.value.filter(c => c.estado !== 'sin_datos').length
   return {
     promedio: lecturas.length ? decimal.format(lecturas.reduce((a, b) => a + b, 0) / lecturas.length) : '—',
@@ -179,7 +184,7 @@ onBeforeUnmount(() => clearInterval(pollInterval))
           <TankAtlas :cubas="seleccion" />
         </div>
         <dl class="metrics" aria-label="Indicadores de las cubas seleccionadas">
-          <div><dt><Thermometer/>Temperatura promedio</dt><dd>{{ metricas.promedio }}<small v-if="metricas.promedio !== '—'"> °C</small></dd><p>Cubas con lectura</p></div>
+          <div><dt><Thermometer/>Temperatura promedio</dt><dd>{{ metricas.promedio }}<small v-if="metricas.promedio !== '—'"> °C</small></dd><p>Cubas con lectura vigente</p></div>
           <div><dt><Cylinder/>En fermentación</dt><dd>{{ metricas.activas }}<small> / {{ seleccion.length }}</small></dd><p>Cubas seleccionadas</p></div>
           <div><dt><TriangleAlert/>Desvíos térmicos</dt><dd>{{ riesgos.length }}</dd><p>{{ metricas.criticas }} {{ metricas.criticas === 1 ? 'cuba crítica' : 'cubas críticas' }}</p></div>
           <div><dt><Activity/>Dentro del rango</dt><dd>{{ metricas.dentro ?? '—' }}<small v-if="metricas.dentro != null"> %</small></dd><p>Con perfil evaluado</p></div>

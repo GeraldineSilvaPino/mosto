@@ -5,7 +5,7 @@ from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 from app.models import Usuario, Rol, UsuarioBodega, Bodega, EmpresaCliente
-from app.schemas import UsuarioOut, UsuarioCreateIn, UsuarioUpdateRolIn, UsuarioUpdateEstadoIn
+from app.schemas import UsuarioOut, UsuarioCreateIn, UsuarioPasswordIn, UsuarioUpdateRolIn, UsuarioUpdateEstadoIn
 from app.services.access import business_db, actor_id, normalize_role, KNOWN_ROLES
 from app.services.auth_service import hash_password
 
@@ -119,6 +119,15 @@ def crear_usuario(payload: UsuarioCreateIn, db: Session = Depends(business_db("a
         db.rollback()
         raise HTTPException(409, "No se pudo registrar el usuario con los datos proporcionados")
     db.refresh(user)
+    return _mapear_usuario_out(user)
+
+
+@router.patch("/{id}/password", response_model=UsuarioOut)
+def restablecer_password(id: int, payload: UsuarioPasswordIn, db: Session = Depends(business_db("admin"))):
+    _lock_company(db)
+    user = _user(db, id)
+    user.password_hash = hash_password(payload.password)
+    db.commit()
     return _mapear_usuario_out(user)
 
 

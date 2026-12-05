@@ -18,12 +18,12 @@ const fiscalFields = [
   { key: 'taxCategory', label: 'Giro comercial' }
 ]
 const channels = [
-  { key: 'dailyEnologyReport', label: 'Reporte diario a enología', detail: 'Resumen de las 07:00 h' },
+  { key: 'dailyEnologyReport', label: 'Reporte diario a enología', detail: 'Preferencia de resumen por correo' },
   { key: 'smsCriticalAlerts', label: 'Alertas críticas por SMS', detail: 'Paradas o sobrecalentamiento' }
 ]
 const titles = {
   identity: 'Editar ficha de la viña', fiscal: 'Editar datos fiscales',
-  channels: 'Editar notificaciones', upgrade: 'Ampliar capacidad'
+  channels: 'Editar preferencias de aviso', upgrade: 'Ampliar capacidad'
 }
 const savedCompany = ref(null)
 const company = computed(() => savedCompany.value && ({
@@ -156,11 +156,12 @@ onMounted(load)
             </dl>
           </section>
           <section>
-            <header class="section-head"><h2>Notificaciones</h2><button class="text-action" aria-label="Editar notificaciones" @click="openEditor('channels')">Editar <Pencil :size="14" /></button></header>
+            <header class="section-head"><h2>Preferencias de aviso</h2><button class="text-action" aria-label="Editar preferencias de aviso" @click="openEditor('channels')">Editar <Pencil :size="14" /></button></header>
+            <p>El MVP guarda estas preferencias. Los avisos se consultan en Auditoría.</p>
             <dl class="channels">
               <div v-for="item in channels" :key="item.key">
                 <dt>{{ item.label }}<small>{{ item.detail }}</small></dt>
-                <dd>{{ company[item.key] ? 'Activado' : 'Desactivado' }}</dd>
+                <dd>{{ company[item.key] ? 'Solicitado' : 'Sin solicitar' }}</dd>
               </div>
             </dl>
           </section>

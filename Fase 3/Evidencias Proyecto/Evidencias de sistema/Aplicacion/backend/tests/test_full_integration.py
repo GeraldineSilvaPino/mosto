@@ -43,6 +43,8 @@ def test_auth_password_recovery(client):
     })
     assert res.status_code == 200
     assert res.json()["status"] == "ok"
+    assert client.post("/api/auth/recuperar-password", json={"email": "ausente@example.invalid"}).json() == res.json()
+    assert "administra" in res.json()["mensaje"]
 
 
 def test_usuarios_crud_and_status(client):

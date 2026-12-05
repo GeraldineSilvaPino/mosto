@@ -147,7 +147,7 @@ export default {
       // Desencadenar la descarga en el navegador con el enlace temporal
       descargarBlob(blob, filename)
 
-      return { success: true, filename }
+      return { success: true, filename, count: response.headers['x-total-rows'] }
     } catch (err) {
       if (err.response?.data instanceof Blob) {
         try {

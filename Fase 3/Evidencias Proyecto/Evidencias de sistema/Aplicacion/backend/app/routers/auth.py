@@ -114,25 +114,9 @@ def login(payload: LoginIn, db: Session = Depends(get_db)):
 
 
 @router.post("/recuperar-password")
-def recuperar_password(payload: PasswordResetIn, db: Session = Depends(get_db)):
-    """
-    Solicitud de recuperación de contraseña.
-    Valida la existencia del correo registrado y genera respuesta de confirmación segura.
-    """
-    email_clean = payload.email.strip().lower()
-    usuario = db.query(Usuario).filter(func.lower(Usuario.correo_elec) == email_clean).first()
-
-    if not usuario:
-        # Por seguridad no revelamos explícitamente si el correo existe o no
-        return {
-            "status": "ok",
-            "mensaje": f"Si el correo {email_clean} está registrado, se enviaron las instrucciones para restablecer la contraseña."
-        }
-
-    return {
-        "status": "ok",
-        "mensaje": f"Se ha enviado un enlace de recuperación seguro a {usuario.correo_elec} (válido por 60 minutos)."
-    }
+def recuperar_password(payload: PasswordResetIn):
+    """Informa el procedimiento asistido a clientes que usan esta ruta pública."""
+    return {"status": "ok", "mensaje": "Contacta a quien administra tu bodega para restablecer tu contraseña."}
 
 
 @router.get("/me", response_model=UserAuthPayload)

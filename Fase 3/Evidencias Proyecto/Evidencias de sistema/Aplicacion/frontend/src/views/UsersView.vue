@@ -55,7 +55,7 @@ const blankForm = () => ({ name: '', email: '', password: '', role: 'operador' }
 const form = ref(blankForm())
 const busy = ref(false)
 const formError = ref('')
-const title = computed(() => mode.value === 'create' ? 'Crear usuario' : mode.value === 'status'
+const title = computed(() => mode.value === 'create' ? 'Crear usuario' : mode.value === 'password' ? 'Restablecer contraseña' : mode.value === 'status'
   ? (person.value?.active ? 'Suspender cuenta' : 'Reactivar cuenta') : person.value?.name)
 
 async function open(action, row) {
@@ -77,6 +77,7 @@ function close() {
 function switchMode(action) {
   formError.value = ''
   form.value.role = person.value.localRole
+  form.value.password = ''
   mode.value = action
 }
 async function save() {
@@ -92,7 +93,10 @@ async function save() {
       resetFilters()
       feedback.value = 'Cuenta creada para ' + saved.name + '.'
     } else {
-      if (action === 'member') {
+      if (action === 'password') {
+        saved = await userService.restablecerPassword(personId.value, form.value.password)
+        feedback.value = 'Contraseña actualizada para ' + saved.name + '.'
+      } else if (action === 'member') {
         saved = await userService.actualizarRol(personId.value, form.value.role, warehouseId.value)
         feedback.value = 'Rol actualizado para ' + saved.name + '.'
       } else {
@@ -171,17 +175,22 @@ async function save() {
           <template v-if="mode === 'member'">
             <div class="account-line"><span>Estado de cuenta</span><span class="state" :class="{suspended: !person.active}">{{ person.active ? 'Activa' : 'Suspendida' }}</span></div>
           </template>
-          <div v-if="mode !== 'status'" class="field">
+          <template v-if="mode === 'password'">
+            <p>Verifica la identidad de {{ person.name }} y comparte la nueva contraseña por un canal privado.</p>
+            <label>Nueva contraseña<input v-model="form.password" type="password" required minlength="12" maxlength="256" autocomplete="new-password" :disabled="busy"/></label>
+          </template>
+          <div v-if="mode === 'create' || mode === 'member'" class="field">
             <label for="member-role">Rol en {{ warehouse?.nombre }}</label>
             <select id="member-role" v-model="form.role" :disabled="busy"><option v-for="(label,key) in roles" :key="key" :value="key">{{ label }}</option></select>
           </div>
-          <p v-else class="status-copy">{{ person.active ? 'Se suspenderá el acceso de' : 'Se reactivará el acceso de' }} <b>{{ person.name }}</b> en todas sus bodegas.</p>
+          <p v-if="mode === 'status'" class="status-copy">{{ person.active ? 'Se suspenderá el acceso de' : 'Se reactivará el acceso de' }} <b>{{ person.name }}</b> en todas sus bodegas.</p>
           <p v-if="formError" role="alert" class="error">{{ formError }}</p>
           <footer>
+            <button v-if="mode === 'member'" type="button" class="text-action" :disabled="busy" @click="switchMode('password')">Restablecer contraseña</button>
             <button v-if="mode === 'member'" type="button" class="text-action status-action" :disabled="busy" @click="switchMode('status')">{{ person.active ? 'Suspender cuenta' : 'Reactivar cuenta' }}</button>
-            <button class="button" type="button" :disabled="busy" @click="mode === 'status' ? switchMode('member') : close()">Cancelar</button>
+            <button class="button" type="button" :disabled="busy" @click="['status', 'password'].includes(mode) ? switchMode('member') : close()">Cancelar</button>
             <button class="button primary" :disabled="busy || (mode === 'member' && form.role === person?.localRole)">
-              {{ busy ? 'Guardando…' : mode === 'create' ? 'Crear cuenta' : mode === 'member' ? 'Guardar rol' : person?.active ? 'Confirmar suspensión' : 'Confirmar reactivación' }}
+              {{ busy ? 'Guardando…' : mode === 'create' ? 'Crear cuenta' : mode === 'member' ? 'Guardar rol' : mode === 'password' ? 'Guardar contraseña' : person?.active ? 'Confirmar suspensión' : 'Confirmar reactivación' }}
             </button>
           </footer>
         </form>
