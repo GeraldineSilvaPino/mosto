@@ -1,9 +1,11 @@
 <script setup>
+import RegisterEntry from './RegisterEntry.vue'
 import { computed, ref, watch } from 'vue'
 import api from '../services/api'
-import { Plus, RefreshCw } from 'lucide-vue-next'
+import { RefreshCw } from 'lucide-vue-next'
 
-const props = defineProps({ processId: { type: Number, required: true }, alertId: Number, inRegister: Boolean })
+const editor = ref(null)
+const props = defineProps({ processId: { type: Number, required: true }, alertId: Number, canCreate: Boolean, inRegister: Boolean })
 const emit = defineEmits(['changed'])
 const rows = ref([]), total = ref(0), offset = ref(0), busy = ref(false), error = ref(''), message = ref('')
 const context = ref(null), histories = ref({}), selected = ref(null)
@@ -21,22 +23,32 @@ const date = value => new Date(value).toLocaleString('es-CL')
 const person = id => context.value?.responsables.find(user => user.id === id)?.nombre || `Usuario #${id}`
 const detail = err => typeof err.response?.data?.detail === 'string' ? err.response.data.detail : (err.message || 'No se pudo completar la operación. Revisa los datos y reintenta.')
 
+const listing = ref(false)
 async function load() {
   const token = ++generation
-  busy.value = true; error.value = ''; rows.value = []; context.value = null; histories.value = {}
-  try {
-    const [list, metadata] = await Promise.all([
-      api.get('/api/intervenciones', { params: { fermentacion_id: props.processId, alerta_id: props.alertId, limit: size, offset: offset.value } }),
-      api.get(`/api/intervenciones/contexto/${props.processId}`)
-    ])
-    if (token !== generation) return
-    rows.value = list.data.items; total.value = list.data.total; context.value = metadata.data
-    if (!proposal.value.responsable_id) proposal.value.responsable_id = metadata.data.usuario_id
-  } catch (err) { if (token === generation) error.value = detail(err) }
-  finally { if (token === generation) busy.value = false }
+  listing.value = true
+  error.value = ''
+  rows.value = []
+  total.value = 0
+  context.value = null
+  histories.value = {}
+  const report = err => { if (token === generation) error.value = detail(err) }
+  await Promise.all([
+    api.get('/api/intervenciones', { params: { fermentacion_id: props.processId, alerta_id: props.alertId, limit: size, offset: offset.value } }).then(({ data }) => {
+      if (token !== generation) return
+      rows.value = data.items
+      total.value = data.total
+    }).catch(report),
+    api.get(`/api/intervenciones/contexto/${props.processId}`).then(({ data }) => {
+      if (token !== generation) return
+      context.value = data
+      if (!proposal.value.responsable_id) proposal.value.responsable_id = data.usuario_id
+    }).catch(report)
+  ])
+  if (token === generation) listing.value = false
 }
 watch(() => [props.processId, props.alertId], () => {
-  offset.value = 0; selected.value = null; message.value = ''; pending.clear()
+  busy.value = false; offset.value = 0; selected.value = null; message.value = ''; pending.clear()
   proposal.value = { tipo: 'contraste_manual', accion: '', motivo: '', responsable_id: null }
   load()
 }, { immediate: true })
@@ -49,14 +61,14 @@ async function save(path, payload, reset) {
   try {
     await api.post(path, { ...payload, request_id: pending.get(signature) })
     if (token !== generation) return
-    pending.delete(signature); reset(); message.value = 'Registro guardado.'; emit('changed')
+    pending.delete(signature); reset(); message.value = 'Registro guardado.'; busy.value = false; emit('changed')
     await load()
   } catch (err) { if (token === generation) error.value = detail(err) }
   finally { if (token === generation) busy.value = false }
 }
 function propose() {
   return save('/api/intervenciones', { ...proposal.value, fermentacion_id: props.processId, alerta_id: props.alertId || null }, () => {
-    proposal.value.accion = ''; proposal.value.motivo = ''; offset.value = 0
+    editor.value?.close(); proposal.value.accion = ''; proposal.value.motivo = ''; offset.value = 0
   })
 }
 function select(row) {
@@ -84,28 +96,29 @@ function page(delta) { offset.value += delta; selected.value = null; load() }
 <template>
   <section class="interventions" aria-label="Intervenciones y respuesta declarada">
     <header v-if="inRegister" class="register-toolbar">
-      <h3>Intervenciones y seguimiento <span v-if="context">{{ total }}</span></h3>
-      <button type="button" :disabled="busy" @click="selected = null; load()"><RefreshCw :size="14" />Actualizar</button>
+      <h3>Intervenciones y seguimiento <span v-if="context && !listing">{{ total }}</span></h3>
+      <button type="button" :disabled="busy || listing" @click="selected = null; load()"><RefreshCw :size="14" />Actualizar</button>
     </header>
     <component v-else :is="alertId ? 'h4' : 'h3'" class="panel-title">Intervenciones y seguimiento</component>
     <p>Registra la acción humana y su respuesta declarada. Cerrar una intervención no resuelve la alerta ni acredita recuperación de la señal. No se envían órdenes al equipo.</p>
-    <button v-if="!inRegister" type="button" class="panel-refresh" :disabled="busy" @click="selected = null; load()">Actualizar</button>
-    <p v-if="busy" role="status">Procesando…</p>
+    <button v-if="!inRegister" type="button" class="panel-refresh" :disabled="busy || listing" @click="selected = null; load()">Actualizar</button>
     <p v-if="message" role="status">{{ message }}</p>
     <p v-if="error" role="alert">{{ error }}</p>
     <p v-if="context && !context.puede_operar">Acceso de consulta para esta bodega.</p>
     <p v-if="context && !context.proceso_activo">Proceso finalizado: puedes completar el seguimiento o cancelar propuestas pendientes.</p>
-    <details v-if="context?.puede_operar && context.proceso_activo">
-      <summary><Plus v-if="inRegister" :size="15" aria-hidden="true" />Proponer una intervención</summary>
-      <form @submit.prevent="propose">
+    <RegisterEntry v-if="context ? (context?.puede_operar && context.proceso_activo) : inRegister && canCreate && !error" ref="editor" :modal="inRegister" title="Proponer una intervención" :busy="busy">
+      <LoadingSkeleton v-if="!context" />
+      <form v-else @submit.prevent="propose">
         <label>Tipo de acción<select v-model="proposal.tipo"><option v-for="(label, key) in actions" :key="key" :value="key">{{ label }}</option></select></label>
+        <label>Responsable<select v-model="proposal.responsable_id" required><option v-for="user in context.responsables" :key="user.id" :value="user.id">{{ user.nombre }}</option></select></label>
         <label>Acción concreta<textarea v-model.trim="proposal.accion" required minlength="5" maxlength="2000" /></label>
         <label>Motivo y evidencia disponible<textarea v-model.trim="proposal.motivo" required minlength="5" maxlength="2000" /></label>
-        <label>Responsable<select v-model="proposal.responsable_id" required><option v-for="user in context.responsables" :key="user.id" :value="user.id">{{ user.nombre }}</option></select></label>
+        <p v-if="inRegister && error" role="alert">{{ error }}</p>
         <button :disabled="busy">Guardar propuesta</button>
       </form>
-    </details>
-    <p v-if="context && !total" class="empty-register">Sin intervenciones registradas.</p>
+    </RegisterEntry>
+    <LoadingSkeleton v-if="listing" />
+    <p v-if="!listing && !error && context && !total" class="empty-register">Sin intervenciones registradas.</p>
     <article v-for="row in rows" :key="row.id">
       <header v-if="inRegister" class="reading-head">
         <h4>{{ actions[row.tipo] }} <small>#{{ row.id }}</small></h4>

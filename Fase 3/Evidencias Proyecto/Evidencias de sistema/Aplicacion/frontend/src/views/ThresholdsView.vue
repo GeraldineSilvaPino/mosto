@@ -189,7 +189,8 @@ async function save() {
       <ProfileHistory :key="historyKey" :profile-id="selected.id" :revision="selected.revision"/>
       <button v-if="puede('perfiles', selected.bodega_id)" class="text-button archive" :disabled="loading" @click="openForm('archive')">Desactivar este perfil</button>
     </template>
-    <p v-else class="notice">{{ loading ? 'Consultando perfiles…' : errors.perfiles ? 'Catálogo de perfiles no disponible.' : 'Todavía no hay perfiles activos.' }}</p>
+    <LoadingSkeleton v-else-if="loading" />
+    <p v-else class="notice">{{ errors.perfiles ? 'Catálogo de perfiles no disponible.' : 'Todavía no hay perfiles activos.' }}</p>
     <dialog ref="dialog" aria-labelledby="form-title" @cancel.prevent="closeForm" @click.self="closeForm">
       <div class="dialog-content">
         <header class="section-head"><h2 id="form-title">{{ dialogTitle }}</h2><button type="button" aria-label="Cerrar formulario" class="close" :disabled="busy" @click="closeForm"><X :size="18"/></button></header>

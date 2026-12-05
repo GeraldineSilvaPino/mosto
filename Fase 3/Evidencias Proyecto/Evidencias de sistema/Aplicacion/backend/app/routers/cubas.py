@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import and_, desc, func, or_, select
 from pydantic import AwareDatetime
 
+from app.database import settings
 from app.services.demo_access import require_demo_mode, require_legacy_tank
 from app.services.access import business_db
 from app.models import (
@@ -176,11 +177,12 @@ def _mapear_cuba_out(
     # Telemetría v2 proyecta los relojes acelerados al instante real de entrega esperado.
     lectura_en = aware(ultima_lectura.timestamp) if ultima_lectura else None
     return CubaOut(
+        escenarios_demo=settings.environment in {"demo", "test"},
         id=c.id,
         bodega_id=c.bodega_id,
         codigo_cuba=c.codigo,
         material_id=c.material_id,
-        fecha_instalacion=c.fecha_cuba.date() if c.fecha_cuba else None,
+        fecha_instalacion=c.fecha_cuba.date() if isinstance(c.fecha_cuba, datetime) else c.fecha_cuba,
         nombre=f"Cuba {c.codigo}",
         capacidad_lts=float(c.cap_litros) if c.cap_litros is not None else None,
         ubicacion_en_bodega=c.sector_cuba,

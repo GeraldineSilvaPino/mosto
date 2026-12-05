@@ -46,7 +46,7 @@ const writing = ref(false)
 const saving = ref(false)
 const saveError = ref('')
 const confirmation = ref('')
-const writeButton = ref(null)
+const writerDialog = ref(null)
 const messageField = ref(null)
 const author = authService.obtenerUsuarioSesion()?.name
 const draft = ref({ type: 'nota', cuba: 'general', message: '' })
@@ -131,15 +131,15 @@ async function openWriter() {
   writing.value = true
   confirmation.value = saveError.value = ''
   await nextTick()
+  writerDialog.value?.showModal()
   messageField.value?.focus()
 }
 async function closeWriter() {
   if (saving.value) return
+  writerDialog.value?.close()
   writing.value = false
   saveError.value = ''
   draft.value = { type: 'nota', cuba: 'general', message: '' }
-  await nextTick()
-  writeButton.value?.focus()
 }
 async function saveEntry() {
   const message = draft.value.message.trim()
@@ -171,40 +171,42 @@ async function saveEntry() {
   <div class="binnacle">
     <header class="page-head">
       <div><h1>Bitácora de bodega</h1><p>Observaciones e intervenciones por jornada</p></div>
-      <button v-if="sePuedeEscribir" ref="writeButton" type="button" class="wine-button" :aria-expanded="writing" @click="openWriter">
+      <button v-if="sePuedeEscribir" aria-haspopup="dialog" type="button" class="wine-button" :aria-expanded="writing" @click="openWriter">
         <PenLine :size="16" aria-hidden="true"/>Nueva entrada
       </button>
     </header>
 
-    <form v-if="writing && sePuedeEscribir" class="writer" @submit.prevent="saveEntry" @keydown.esc.prevent="closeWriter">
-      <header><h2>Nueva entrada</h2><button type="button" aria-label="Cerrar formulario" :disabled="saving" @click="closeWriter"><X :size="18"/></button></header>
-      <div class="fields">
-        <div class="field">
-          <label for="entry-kind">Tipo de entrada</label>
-          <span class="select-wrap">
-            <select id="entry-kind" v-model="draft.type" :disabled="saving">
-              <option v-for="key in writableTypes" :key="key" :value="key">{{ typeLabel(key) }}</option>
-            </select>
-            <ChevronDown :size="15" aria-hidden="true"/>
-          </span>
+    <dialog v-if="writing && sePuedeEscribir" ref="writerDialog" class="writer-dialog" aria-labelledby="writer-title" @cancel.prevent="closeWriter">
+      <form class="writer" @submit.prevent="saveEntry">
+        <header><h2 id="writer-title">Nueva entrada</h2><button type="button" aria-label="Cerrar formulario" :disabled="saving" @click="closeWriter"><X :size="18"/></button></header>
+        <div class="fields">
+          <div class="field">
+            <label for="entry-kind">Tipo de entrada</label>
+            <span class="select-wrap">
+              <select id="entry-kind" v-model="draft.type" :disabled="saving">
+                <option v-for="key in writableTypes" :key="key" :value="key">{{ typeLabel(key) }}</option>
+              </select>
+              <ChevronDown :size="15" aria-hidden="true"/>
+            </span>
+          </div>
+          <div v-if="!proceso" class="field">
+            <label for="entry-tank">Cuba</label>
+            <span class="select-wrap">
+              <select id="entry-tank" v-model="draft.cuba" :disabled="saving">
+                <option v-if="!(draft.type in intervenciones)" value="general">General</option>
+                <option v-for="tank in tanks.filter(t => puede('operacion', t.bodega_id) && (!(draft.type in intervenciones) || t.proceso_activo_id))" :key="tank.id" :value="String(tank.id)">{{ tank.nombre || tank.codigo_cuba || tank.id }}</option>
+              </select>
+              <ChevronDown :size="15" aria-hidden="true"/>
+            </span>
+          </div>
         </div>
-        <div v-if="!proceso" class="field">
-          <label for="entry-tank">Cuba</label>
-          <span class="select-wrap">
-            <select id="entry-tank" v-model="draft.cuba" :disabled="saving">
-              <option v-if="!(draft.type in intervenciones)" value="general">General</option>
-              <option v-for="tank in tanks.filter(t => puede('operacion', t.bodega_id) && (!(draft.type in intervenciones) || t.proceso_activo_id))" :key="tank.id" :value="String(tank.id)">{{ tank.nombre || tank.codigo_cuba || tank.id }}</option>
-            </select>
-            <ChevronDown :size="15" aria-hidden="true"/>
-          </span>
-        </div>
-      </div>
-      <p v-if="tankError" role="alert">{{ tankError }} <button type="button" class="text-action" @click="loadTanks">Reintentar</button></p>
-      <label v-if="draft.type in intervenciones">Dosis o cantidad aplicada<input v-model.trim="draft.dosis" required maxlength="100" :disabled="saving"></label>
-      <label>Observación<textarea ref="messageField" v-model="draft.message" rows="3" required minlength="2" :disabled="saving" @keydown.ctrl.enter.prevent="saveEntry" @keydown.meta.enter.prevent="saveEntry"/></label>
-      <p v-if="saveError" role="alert">{{ saveError }}</p>
-      <footer><span>{{ author ? 'Firma · ' + author : 'Se registra con tu usuario' }}</span><div><button class="plain-button" type="button" :disabled="saving" @click="closeWriter">Cancelar</button><button class="wine-button" :disabled="saving || loading || draft.message.trim().length < 2">{{ saving ? 'Guardando…' : 'Registrar entrada' }}</button></div></footer>
-    </form>
+        <p v-if="tankError" role="alert">{{ tankError }} <button type="button" class="text-action" @click="loadTanks">Reintentar</button></p>
+        <label v-if="draft.type in intervenciones">Dosis o cantidad aplicada<input v-model.trim="draft.dosis" required maxlength="100" :disabled="saving"></label>
+        <label>Observación<textarea ref="messageField" v-model="draft.message" rows="3" required minlength="2" :disabled="saving" @keydown.ctrl.enter.prevent="saveEntry" @keydown.meta.enter.prevent="saveEntry"/></label>
+        <p v-if="saveError" role="alert">{{ saveError }}</p>
+        <footer><span>{{ author ? 'Firma · ' + author : 'Se registra con tu usuario' }}</span><div><button class="plain-button" type="button" :disabled="saving" @click="closeWriter">Cancelar</button><button class="wine-button" :disabled="saving || loading || draft.message.trim().length < 2">{{ saving ? 'Guardando…' : 'Registrar entrada' }}</button></div></footer>
+      </form>
+    </dialog>
     <p v-if="confirmation" class="confirmation" role="status">{{ confirmation }}</p>
 
     <p v-if="proceso">Bitácora del proceso #{{ proceso }} · <RouterLink to="/bitacora">Ver todas las entradas</RouterLink></p>
@@ -219,18 +221,19 @@ async function saveEntry() {
           </li>
         </ul>
         <label v-if="days.length" class="mobile-days select-wrap"><select aria-label="Elegir jornada" :value="currentDay.key" @change="chosenDay = $event.target.value"><option v-for="day in days" :key="day.key" :value="day.key">{{ shortDate.format(day.date) }} ({{ day.items.length }})</option></select><ChevronDown :size="15"/></label>
-        <p v-else class="index-empty">{{ loading ? 'Cargando jornadas…' : loadError ? 'Índice no disponible' : hasFilters ? 'Sin coincidencias' : 'Sin jornadas registradas' }}</p>
+        <LoadingSkeleton v-else-if="loading" />
+        <p v-else class="index-empty">{{ loadError ? 'Índice no disponible' : hasFilters ? 'Sin coincidencias' : 'Sin jornadas registradas' }}</p>
       </aside>
 
       <section class="sheet" aria-label="Registro de la jornada">
         <div class="tools">
-          <label>Desde<input v-model="desde" type="date" :max="hasta || undefined"></label>
-          <label>Hasta<input v-model="hasta" type="date" :min="desde || undefined"></label>
+          <label class="date-label">Desde<input class="date-control" v-model="desde" type="date" :max="hasta || undefined"></label>
+          <label class="date-label">Hasta<input class="date-control" v-model="hasta" type="date" :min="desde || undefined"></label>
           <label class="search"><Search :size="16" aria-hidden="true"/><input v-model="search" type="search" aria-label="Buscar en todas las jornadas" placeholder="Buscar por texto, autor o cuba"/></label>
           <span class="select-wrap"><select v-model="typeFilter" aria-label="Filtrar por tipo de entrada"><option value="">Todos los tipos</option><option v-for="[key, count] in typeCounts" :key="key" :value="key">{{ typeLabel(key) }} ({{ count }})</option></select><ChevronDown :size="15"/></span>
         </div>
         <p v-if="loadError" class="notice" role="alert">{{ loadError }} <button type="button" class="text-action" @click="loadEntries">Reintentar</button></p>
-        <div v-if="loading" class="notice" role="status">Consultando entradas…</div>
+        <LoadingSkeleton v-if="loading" />
         <template v-else-if="currentDay || (!loadError && !hasFilters)">
           <header class="date-head">
             <time class="date-number" :datetime="currentDay?.key || dayKey(today)">{{ (currentDay?.date || today).getDate() }}</time>
@@ -306,7 +309,8 @@ button:disabled { opacity: .6; cursor: default; }
 .day-list [aria-current] { background: #543e4a; }
 .index :focus-visible { outline-color: #e6c4ce; outline-offset: -3px; }
 .sheet { padding: 0 clamp(18px, 3vw, 42px) 28px; min-width: 0; }
-.tools { justify-content: space-between; flex-wrap: wrap; gap: 5px 16px; padding: 13px 0; border-bottom: 1px solid var(--rule); }
+.date-label { display: grid; gap: 4px; color: var(--muted); font-size: .78rem; font-weight: 600; }
+.tools { align-items: end; justify-content: space-between; flex-wrap: wrap; gap: 12px 16px; padding: 13px 0; border-bottom: 1px solid var(--rule); }
 .search { flex: 1 1 200px; display: flex; align-items: center; gap: 9px; color: var(--muted); }
 .search input { width: 100%; min-width: 0; padding: 8px 0; font: inherit; font-size: .84rem; color: var(--ink); border: 0; background: transparent; }
 .search input::placeholder { color: var(--muted); }
@@ -336,7 +340,9 @@ button:disabled { opacity: .6; cursor: default; }
 .empty h3 { font-size: 1.7rem; }
 .empty .text-action { margin-top: 14px; }
 .text-action { color: var(--wine); font: 600 .84rem/1.5 var(--font-sans); text-decoration: underline; text-underline-offset: 4px; }
-.writer { display: grid; gap: 16px; margin-bottom: 18px; padding: 20px clamp(16px, 2vw, 28px); border-radius: 12px; background: #efe8de; }
+.writer-dialog { margin: auto; padding: 0; width: min(37rem, calc(100% - 2rem)); max-height: calc(100dvh - 2rem); overflow: auto; overscroll-behavior: contain; color: var(--ink); background: var(--paper); border: 1px solid var(--rule); border-radius: 12px; }
+.writer-dialog::backdrop { background: rgb(42 28 37 / .52); }
+.writer { display: grid; gap: 16px; padding: clamp(16px, 3vw, 28px); }
 .writer h2 { font-size: 2rem; }
 .writer header button { display: grid; place-items: center; min-width: 36px; min-height: 36px; color: var(--muted); }
 .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
@@ -346,6 +352,7 @@ button:disabled { opacity: .6; cursor: default; }
 .writer select { padding-right: 28px; }
 .writer .select-wrap svg { right: 10px; }
 .writer textarea { min-height: 80px; resize: vertical; }
+.writer footer { padding-top: 14px; border-top: 1px solid var(--rule); }
 .writer footer, .writer footer div { flex-wrap: wrap; gap: 8px; }
 .notice, .confirmation, .writer [role=alert] { padding-block: 12px; font-size: .85rem; }
 [role=alert] { color: #852d40; }

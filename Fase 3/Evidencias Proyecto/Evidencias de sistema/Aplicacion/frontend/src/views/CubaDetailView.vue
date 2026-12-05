@@ -54,7 +54,6 @@ import { telemetryPoints } from '../utils/telemetryChart'
 import alertService from '../services/alertService'
 import profileService from '../services/profileService'
 import processService from '../services/processService'
-import SimulationStatus from '../components/SimulationStatus.vue'
 import KineticsPanel from '../components/KineticsPanel.vue'
 import InterventionsPanel from '../components/InterventionsPanel.vue'
 import ManualMeasurementsPanel from '../components/ManualMeasurementsPanel.vue'
@@ -67,22 +66,21 @@ const router = useRouter()
 // ==========================================
 // ESTADO REACTIVO PRINCIPAL
 // ==========================================
+const warehouse = ref('')
+const bodegas = authService.obtenerUsuarioSesion()?.memberships || []
 const cubasDisponibles = ref([])
 const cuba = ref(null)
 const rolBodega = computed(() => authService.obtenerUsuarioSesion()?.memberships?.find(
   m => m.bodega_id === cuba.value?.bodega_id)?.role)
 const puedeOperar = computed(() => ['admin', 'enologo', 'operador'].includes(rolBodega.value))
 const historico = ref(null)
+const cargandoAlertas = ref(false)
+let consultaAlertas = 0
 const alertasCuba = ref([])
-const processToolsOpen = ref(false)
 const registerView = ref('measurements')
 const linksRevision = ref(0)
 watch(() => cuba.value?.proceso_activo_id, () => { registerView.value = 'measurements' })
 
-function toggleProcessTools(event) {
-  processToolsOpen.value = event.currentTarget.open
-  if (processToolsOpen.value) registerView.value = 'measurements'
-}
 
 const loading = ref(true)
 const chartLoading = ref(false)
@@ -257,7 +255,7 @@ const formatoLectura = (valor, decimales = 1) => valor == null ? '—'
 
 const tieneLecturas = computed(() => {
   if (!historico.value) return false
-  const series = activeChartTab.value === 'densidad' ? ['densidades_sg'] : activeChartTab.value === 'ph' ? ['valores_ph'] : activeChartTab.value === 'temp'
+  const series = activeChartTab.value === 'ph' ? ['valores_ph'] : activeChartTab.value === 'temp'
     ? ['temperaturas_vino'] : activeChartTab.value === 'brix' ? ['grados_brix'] : ['temperaturas_vino', 'grados_brix']
   return historico.value.timestamps?.some((_, index) => {
     const origin = historico.value.origenes?.[index]
@@ -278,7 +276,7 @@ function horaCanal(clave) {
 }
 function origenCanal(clave) {
   const origen = canalActual(clave)?.origen
-  return origen === 'v2_simulado' ? 'Telemetría simulada' : origen === 'v2_fisico' ? 'Dispositivo físico' : origen || 'Sin medición'
+  return origen === 'v2_simulado' ? '' : origen === 'v2_fisico' ? 'Dispositivo físico' : origen || 'Sin medición'
 }
 
 const cubasList = computed(() => {
@@ -507,7 +505,7 @@ function construirDatasets(data) {
       ? data.temp
       : data?.temperaturas_vino || []
 
-  // Dataset 2 (Brix / Densidad): data.brix o data.grados_brix
+  // Dataset 2 (Brix): data.brix o data.grados_brix
   const brixData =
     data?.brix && data.brix.length > 0
       ? data.brix
@@ -580,10 +578,6 @@ function construirDatasets(data) {
     })
   }
 
-  if (activeChartTab.value === 'densidad') {
-    datasets.push({ label: 'Densidad relativa (SG)', data: chartPoints(data, data.densidades_sg || []),
-      borderColor: '#336963', borderWidth: 2, pointRadius: isDense ? 0 : 3, spanGaps: false, yAxisID: 'yTemp' })
-  }
   const esPh = activeChartTab.value === 'ph'
   if (esPh || ['both', 'temp'].includes(activeChartTab.value)) {
     const limites = esPh ? [cuba.value?.ph_min_perfil, cuba.value?.ph_max_perfil]
@@ -602,7 +596,6 @@ function construirScalesConfig() {
   const isBoth = activeChartTab.value === 'both'
   const isBrix = activeChartTab.value === 'brix'
   const isPh = activeChartTab.value === 'ph'
-  const isDensity = activeChartTab.value === 'densidad'
 
   const scales = {
     x: {
@@ -621,10 +614,10 @@ function construirScalesConfig() {
     yTemp: {
       type: 'linear',
       position: 'left',
-      ...(isDensity ? {} : isBrix ? { suggestedMin: 0, suggestedMax: 25 } : isPh ? { suggestedMin: 3, suggestedMax: 4 } : { suggestedMin: 18, suggestedMax: 26 }),
+      ...(isBrix ? { suggestedMin: 0, suggestedMax: 25 } : isPh ? { suggestedMin: 3, suggestedMax: 4 } : { suggestedMin: 18, suggestedMax: 26 }),
       title: {
         display: true,
-        text: isDensity ? 'Densidad relativa (SG)' : isBrix ? 'Grados Brix (°Bx)' : isPh ? 'pH Enológico' : 'Temperatura (°C)',
+        text: isBrix ? 'Grados Brix (°Bx)' : isPh ? 'pH Enológico' : 'Temperatura (°C)',
         color: isBrix ? '#C47F17' : isPh ? '#6B21A8' : '#761F33',
         font: { family: "'Plus Jakarta Sans', sans-serif", size: 12, weight: '600' }
       },
@@ -719,7 +712,7 @@ async function renderChart() {
  * Actualiza la instancia activa de Chart.js inyectando los arrays del backend
  * Eje X: data.labels (horas formateadas)
  * Dataset 1 (Temperatura): data.temp o data.temperaturas_vino
- * Dataset 2 (Brix / Densidad): data.brix o data.grados_brix
+ * Dataset 2 (Brix): data.brix o data.grados_brix
  */
 function actualizarGraficoEnInstancia(data, updateMode = 'default') {
   if (!chartInstance) {
@@ -829,18 +822,23 @@ async function refrescarDatosEnVivo() {
 // CARGA DE DATOS EN PARALELO (CRITERIO 2)
 // ==========================================
 async function cargarAlertasCuba(id) {
+  const request = ++consultaAlertas
+  cargandoAlertas.value = true
   try {
     const data = await alertService.listarAlertas({ cuba_id: id, limit: 10 })
-    if (Number(id) !== Number(selectedCubaId.value)) return
+    if (request !== consultaAlertas || Number(id) !== Number(selectedCubaId.value)) return
     alertasCuba.value = Array.isArray(data) ? data : data?.alertas || []
   } catch (err) {
     console.warn('No se pudieron cargar alertas de la cuba:', err)
-    alertasCuba.value = []
+    if (request === consultaAlertas) alertasCuba.value = []
+  } finally {
+    if (request === consultaAlertas) cargandoAlertas.value = false
   }
 }
 
 async function cargarDatosCuba(id, rangoHoras = 24) {
   const request = ++dataGeneration
+  if (cuba.value && Number(cuba.value.id) !== Number(id)) cuba.value = null
   loading.value = true
   chartLoading.value = false
   error.value = null
@@ -921,8 +919,14 @@ async function inicializarVista() {
   await cargarDatosCuba(idNumerico, horas)
 }
 
-async function onCubaChange(e) {
-  const newId = Number(e.target.value) || e.target.value
+const cubasFiltradas = computed(() => cubasList.value.filter(c => !warehouse.value || c.bodega_id === warehouse.value))
+function cambiarBodega() {
+  if (cubasFiltradas.value.length && !cubasFiltradas.value.some(c => c.id === selectedCubaId.value)) seleccionarCuba(cubasFiltradas.value[0].id)
+}
+watch(() => cuba.value?.bodega_id, id => {
+  if (warehouse.value && id && warehouse.value !== id) warehouse.value = ''
+})
+async function seleccionarCuba(newId) {
   selectedCubaId.value = newId
   router.replace({ path: `/cubas/${newId}` })
   const horas = rangoToHoras(activeTimeRange.value)
@@ -970,14 +974,14 @@ const startForm = ref({
   brix_inicial: 24.5,
   brix_objetivo: 1.0,
   dias_estimados: 14,
-  densidad_inicial_sg: 1.1000
+
 })
 
 const isFinishModalOpen = ref(false)
 const finishFormSubmitting = ref(false)
 const finishFormError = ref(null)
 const finishForm = ref({
-  densidad_final_sg: '',
+
   brix_final: '',
   observaciones: ''
 })
@@ -1026,7 +1030,7 @@ async function abrirModalIniciar() {
     brix_inicial: 24.5,
     brix_objetivo: 1.0,
     dias_estimados: 14,
-    densidad_inicial_sg: 1.1000
+
   }
   const id = selectedCubaId.value
   perfilesInicio.value = []
@@ -1076,7 +1080,7 @@ async function ejecutarIniciarProceso() {
       brix_inicial: Number(startForm.value.brix_inicial),
       brix_objetivo: Number(startForm.value.brix_objetivo),
       dias_estimados: Number(startForm.value.dias_estimados),
-      densidad_inicial_sg: Number(startForm.value.densidad_inicial_sg) || 1.1000
+
     }
 
     await processService.iniciar(payload)
@@ -1104,7 +1108,7 @@ function abrirModalFinalizar() {
     return
   }
   finishFormError.value = null
-  finishForm.value = { estado: 'finalizada', densidad_final_sg: '', brix_final: '', observaciones: '' }
+  finishForm.value = { estado: 'finalizada', brix_final: '', observaciones: '' }
   isFinishModalOpen.value = true
 }
 
@@ -1126,7 +1130,7 @@ async function ejecutarFinalizarProceso() {
   try {
     const payload = {
       estado: finishForm.value.estado,
-      densidad_final_sg: finishForm.value.densidad_final_sg !== '' ? Number(finishForm.value.densidad_final_sg) : undefined,
+
       brix_final: finishForm.value.brix_final !== '' ? Number(finishForm.value.brix_final) : undefined,
       motivo: finishForm.value.observaciones || undefined,
       observaciones: finishForm.value.observaciones || undefined
@@ -1170,10 +1174,7 @@ onBeforeUnmount(() => {
 
 <template>
   <!-- Estado de Carga Inicial -->
-  <div v-if="loading && !cuba" class="view-loading-state">
-    <RefreshCw class="spin" :size="36" />
-    <p>Cargando información y curvas de fermentación...</p>
-  </div>
+  <LoadingSkeleton layout="cards" v-if="loading && !cuba" />
 
   <!-- Estado de Error Inicial -->
   <div v-else-if="error && !cuba" class="view-error-state">
@@ -1199,17 +1200,18 @@ onBeforeUnmount(() => {
           <span>Volver al atlas</span>
         </router-link>
 
+        <select v-model="warehouse" class="warehouse-select" @change="cambiarBodega" aria-label="Bodega"><option value="">Todas las bodegas</option><option v-for="b in bodegas.filter(b => cubasList.some(c => c.bodega_id === b.bodega_id))" :key="b.bodega_id" :value="b.bodega_id">{{ b.bodega_nombre }}</option></select>
         <div class="title-selector-row">
           <div>
             <h1 class="sr-only">{{ cubaNombre }}</h1>
             <div class="selector-wrapper">
               <select
                 :value="selectedCubaId"
-                @change="onCubaChange"
+                @change="seleccionarCuba(Number($event.target.value))"
                 aria-label="Seleccionar cuba"
                 class="cuba-select"
               >
-                <option v-for="c in cubasList" :key="c.id" :value="c.id">
+                <option v-for="c in cubasFiltradas" :key="c.id" :value="c.id">
                   {{ c.nombre || `Cuba ${c.codigo_cuba || c.codigo || c.id}` }}
                 </option>
               </select>
@@ -1225,8 +1227,9 @@ onBeforeUnmount(() => {
       <!-- Estado en base a reglas y sincronización en vivo -->
       <div class="header-right">
         <div class="header-actions-row">
-          <label v-if="cuba && ['admin', 'operador'].includes(rolBodega)">Estado operativo
-            <select aria-label="Estado operativo" class="form-input" :value="cuba.estado_operativo" :disabled="tieneProcesoActivo || cambiandoEstado" @change="cambiarEstado">
+          <label v-if="cuba && !tieneProcesoActivo && ['admin', 'operador'].includes(rolBodega)" class="estado-cuba">
+            <span>Estado</span>
+            <select aria-label="Estado operativo" :value="cuba.estado_operativo" :disabled="cambiandoEstado" @change="cambiarEstado">
               <option value="disponible">Disponible</option><option value="en_uso">En uso</option>
               <option value="mantencion">En mantención</option><option value="fuera_servicio">Fuera de servicio</option>
             </select>
@@ -1281,11 +1284,7 @@ onBeforeUnmount(() => {
             <span class="status-dot"></span>
             <span>{{ statusLabel }}</span>
           </div>
-          <span v-if="tieneProcesoActivo">
-            <template v-if="diaFermentacion != null">Día {{ diaFermentacion }} · </template>
-            {{ cuba.fecha_estimada_fin ? 'Fin previsto ' + new Date(cuba.fecha_estimada_fin).toLocaleDateString('es-CL') : 'Sin fecha prevista de fin' }}
-          </span>
-          <span v-else class="days-tracker--empty">
+          <span v-if="!tieneProcesoActivo" class="days-tracker--empty">
             Sin proceso activo en curso
           </span>
         </div>
@@ -1321,7 +1320,7 @@ onBeforeUnmount(() => {
       <div class="metric-card" :class="{ 'card-flash': flashUpdate }">
         <div class="metric-card-top">
           <div>
-            <span class="sensor-tag">{{ origenCanal('temp_mosto') }}</span>
+            <span v-if="origenCanal('temp_mosto')" class="sensor-tag">{{ origenCanal('temp_mosto') }}</span>
             <h3 class="metric-title">Temperatura del Mosto</h3>
           </div>
           <div class="metric-icon metric-icon-temp">
@@ -1361,7 +1360,7 @@ onBeforeUnmount(() => {
       <div class="metric-card" :class="{ 'card-flash': flashUpdate }">
         <div class="metric-card-top">
           <div>
-            <span class="sensor-tag">{{ origenCanal('brix') }}</span>
+            <span v-if="origenCanal('brix')" class="sensor-tag">{{ origenCanal('brix') }}</span>
             <h3 class="metric-title">Brix aparente</h3>
           </div>
           <div class="metric-icon metric-icon-brix">
@@ -1382,16 +1381,16 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div v-for="item in [{ clave: 'ph', nombre: 'Acidez del mosto', unidad: 'pH', precision: 2 }, { clave: 'densidad_sg', nombre: 'Densidad relativa', unidad: 'SG', precision: 4 }]" :key="item.clave" class="metric-card">
+      <div class="metric-card">
         <div class="metric-card-top"><div>
-          <span class="sensor-tag">{{ origenCanal(item.clave) }}</span>
-          <h3 class="metric-title">{{ item.nombre }}</h3>
+          <span v-if="origenCanal('ph')" class="sensor-tag">{{ origenCanal('ph') }}</span>
+          <h3 class="metric-title">Acidez del mosto</h3>
         </div></div>
         <div class="metric-val-group">
-          <span class="metric-number">{{ formatoLectura(canalActual(item.clave)?.valor, item.precision) }}</span>
-          <span class="metric-unit">{{ item.unidad }}</span>
+          <span class="metric-number">{{ formatoLectura(canalActual('ph')?.valor, 2) }}</span>
+          <span class="metric-unit">pH</span>
         </div>
-        <div class="metric-details"><span class="metric-subtext">{{ horaCanal(item.clave) }}</span></div>
+        <div class="metric-details"><span class="metric-subtext">{{ horaCanal('ph') }}</span></div>
       </div>
         </div>
       </div>
@@ -1447,8 +1446,6 @@ onBeforeUnmount(() => {
             >
               pH
             </button>
-            <button class="btn-filter" :class="{ active: activeChartTab === 'densidad' }"
-              @click="cambiarTabGrafico('densidad')">Densidad</button>
           </div>
 
           <!-- Filtro de tiempo con petición dinámica a la API -->
@@ -1494,8 +1491,7 @@ onBeforeUnmount(() => {
       <div class="chart-wrapper">
         <!-- Indicador de carga al cambiar rango -->
         <div v-if="chartLoading" class="chart-loading-overlay">
-          <RefreshCw class="spin" :size="24" />
-          <span>Actualizando serie histórica...</span>
+          <LoadingSkeleton />
         </div>
 
         <!-- Estado vacío sin romper Chart.js (Criterio 5) -->
@@ -1545,7 +1541,7 @@ onBeforeUnmount(() => {
             <dd>{{ tendenciaBrix || 'Datos insuficientes para calcular la tendencia' }}</dd>
           </div>
         </dl>
-        <details v-if="rolBodega === 'admin' && prediccionML.metodo === 'legacy_experimental' && cuba?.origen_ultima_lectura !== 'v2_fisico'" class="ml-demo">
+        <details v-if="cuba?.escenarios_demo && rolBodega === 'admin' && prediccionML.metodo === 'legacy_experimental' && cuba?.origen_ultima_lectura !== 'v2_fisico'" class="ml-demo">
           <summary>Escenarios de demostración</summary>
           <div class="ml-actions">
             <button :disabled="isSimulatingAnomaly || isRestoringNormality" @click="ejecutarSimularAnomalia">{{ isSimulatingAnomaly ? 'Cargando…' : 'Cargar desviación' }}</button>
@@ -1567,23 +1563,21 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
-    <details v-if="cuba?.proceso_activo_id" class="process-tools" @toggle="toggleProcessTools">
-      <summary class="register-heading">
-        <span>Mediciones e intervenciones</span>
+    <section v-if="cuba?.proceso_activo_id" class="process-tools" aria-labelledby="register-title" id="registro">
+      <header class="register-heading">
+        <h2 id="register-title">Mediciones e intervenciones</h2>
         <small>Proceso #{{ cuba.proceso_activo_id }}</small>
-        <ChevronDown :size="19" aria-hidden="true" />
-      </summary>
-      <template v-if="processToolsOpen">
-        <fieldset class="register-switch" aria-label="Registro del proceso">
-          <label><input v-model="registerView" type="radio" name="process-register" value="measurements" /><FlaskConical :size="16" />Mediciones</label>
-          <label><input v-model="registerView" type="radio" name="process-register" value="interventions" /><ClipboardList :size="16" />Intervenciones</label>
-        </fieldset>
-        <ManualMeasurementsPanel v-show="registerView === 'measurements'" :key="`manual-${cuba.proceso_activo_id}`" :process-id="cuba.proceso_activo_id" :links-revision="linksRevision" in-register />
-        <InterventionsPanel v-show="registerView === 'interventions'" :key="`interventions-${cuba.proceso_activo_id}`" :process-id="cuba.proceso_activo_id" in-register @changed="linksRevision++" />
-        <SimulationStatus :key="cuba.proceso_activo_id" :process-id="cuba.proceso_activo_id" />
-      </template>
-    </details>
-    <RouterLink v-if="cuba?.proceso_activo_id" class="process-history-link" :to="`/procesos/${cuba.proceso_activo_id}`">Ver historial y comparar procesos →</RouterLink>
+      </header>
+      <fieldset class="register-switch" aria-label="Registro del proceso">
+        <label><input v-model="registerView" type="radio" name="process-register" value="measurements" /><FlaskConical :size="16" />Mediciones</label>
+        <label><input v-model="registerView" type="radio" name="process-register" value="interventions" /><ClipboardList :size="16" />Intervenciones</label>
+      </fieldset>
+      <KeepAlive :key="`registro-${cuba.proceso_activo_id}`">
+        <ManualMeasurementsPanel v-if="registerView === 'measurements'" :key="`manual-${cuba.proceso_activo_id}`" :process-id="cuba.proceso_activo_id" :links-revision="linksRevision" :can-create="puedeOperar" in-register />
+        <InterventionsPanel v-else :key="`interventions-${cuba.proceso_activo_id}`" :process-id="cuba.proceso_activo_id" :can-create="puedeOperar" in-register @changed="linksRevision++" />
+      </KeepAlive>
+    </section>
+    <RouterLink v-if="cuba?.id" class="process-history-link" :to="{ name: 'ProcessHistory', query: { cuba: cuba.id } }">Ver historial de esta cuba</RouterLink>
 
 
     <!-- Historial de Alertas y Eventos Recientes -->
@@ -1593,10 +1587,11 @@ onBeforeUnmount(() => {
           <Clock :size="18" />
           <h3>Lecturas y alertas recientes</h3>
         </div>
-        <span class="events-count">{{ alertsList.length }} registros</span>
+        <span v-if="!cargandoAlertas" class="events-count">{{ alertsList.length }} registros</span>
       </div>
 
-      <div v-if="alertsList.length === 0" class="empty-alerts">
+      <LoadingSkeleton v-if="cargandoAlertas" />
+      <div v-else-if="alertsList.length === 0" class="empty-alerts">
         <p>No se registran alertas ni incidencias recientes en esta cuba.</p>
       </div>
 
@@ -1702,7 +1697,8 @@ onBeforeUnmount(() => {
               </div>
 
               <label class="form-group">Perfil de fermentación
-                <select v-model="startForm.perfil_id" class="form-input" required>
+                <LoadingSkeleton v-if="!perfilesInicio.length && !startFormError" />
+                <select v-else v-model="startForm.perfil_id" class="form-input" required>
                   <option disabled :value="undefined">Selecciona un perfil activo</option>
                   <option v-for="perfil in perfilesInicio" :key="perfil.id" :value="perfil.id">{{ perfil.nomb_perfil }} · {{ perfil.cepa_nombre }}</option>
                 </select>
@@ -1773,26 +1769,6 @@ onBeforeUnmount(() => {
                 <small class="form-hint">Tiempo estimado de fermentación alcohólica</small>
               </div>
 
-              <!-- Densidad Inicial SG (opcional) -->
-              <div class="form-group">
-                <label for="densidad_inicial" class="form-label">
-                  Densidad Inicial (SG)
-                </label>
-                <div class="input-with-affix">
-                  <input
-                    id="densidad_inicial"
-                    v-model.number="startForm.densidad_inicial_sg"
-                    type="number"
-                    step="0.0001"
-                    min="1.0500"
-                    max="1.1500"
-                    placeholder="1.1000"
-                    class="form-input"
-                  />
-                  <span class="input-suffix">SG</span>
-                </div>
-                <small class="form-hint">Gravedad específica estimada (1.090 - 1.115)</small>
-              </div>
             </div>
           </div>
 
@@ -1822,7 +1798,7 @@ onBeforeUnmount(() => {
 
     <!-- ======================================================= -->
     <!-- MODAL 2: FINALIZAR FERMENTACIÓN                         -->
-    <!-- Confirmación, captura de densidad final y observaciones -->
+    <!-- Confirmación, cierre y observaciones -->
     <!-- ======================================================= -->
     <div
       v-if="isFinishModalOpen"
@@ -1898,26 +1874,6 @@ onBeforeUnmount(() => {
                   <option value="cancelada">Cancelada</option>
                 </select>
               </label>
-              <!-- Densidad Final SG -->
-              <div class="form-group">
-                <label for="densidad_final_sg" class="form-label">
-                  Densidad Final (SG)
-                </label>
-                <div class="input-with-affix">
-                  <input
-                    id="densidad_final_sg"
-                    v-model.number="finishForm.densidad_final_sg"
-                    type="number"
-                    step="0.0001"
-                    min="0.9800"
-                    max="1.1000"
-                    placeholder="Ej: 0.9940"
-                    class="form-input"
-                  />
-                  <span class="input-suffix">SG</span>
-                </div>
-                <small class="form-hint">Densidad final registrada por densímetro o picnómetro</small>
-              </div>
 
               <!-- Brix Final -->
               <div class="form-group">
@@ -2030,6 +1986,7 @@ onBeforeUnmount(() => {
   color: var(--wine-700);
 }
 
+.warehouse-select { display: block; max-width: 100%; margin: .5rem 0; padding: .45rem .7rem; border: 1px solid var(--line, #d9cec5); border-radius: 6px; color: inherit; background: var(--sheet, #fffdf9); font: inherit; }
 .title-selector-row {
   display: flex;
   align-items: center;
@@ -2093,6 +2050,24 @@ onBeforeUnmount(() => {
 }
 
 .metric-icon-ph { background: #f3edf9; color: #75419a; }
+.estado-cuba {
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  color: var(--text-secondary);
+  font-size: .8rem;
+}
+.estado-cuba select {
+  height: 36px;
+  padding-inline: .65rem;
+  border: 1px solid #c4afb7;
+  border-radius: 7px;
+  background: #fffdf9;
+  color: #663247;
+  font: inherit;
+  cursor: pointer;
+}
+.estado-cuba select:focus-visible { outline: 2px solid #763c51; outline-offset: 2px; }
 .header-actions-row > button { min-height: 36px; }
 .header-actions-row {
   display: flex;
@@ -3192,17 +3167,13 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px 16px;
   padding: 17px clamp(14px, 2vw, 26px);
-  border-radius: 11px;
-  cursor: pointer;
+  border-radius: 11px 11px 0 0;
   background: #eee7dd;
   list-style: none;
 }
 .register-heading::-webkit-details-marker, .process-tools :deep(summary::-webkit-details-marker) { display: none; }
-.register-heading > span { flex: 1; font: 400 clamp(1.65rem, 2.5vw, 2.1rem)/1.15 var(--font-serif); }
+.register-heading > h2 { flex: 1; font: 400 clamp(1.65rem, 2.5vw, 2.1rem)/1.15 var(--font-serif); }
 .register-heading small { font-size: .8rem; color: var(--text-muted); }
-.register-heading svg { color: var(--wine-700); flex: none; }
-.process-tools[open] > .register-heading { border-radius: 11px 11px 0 0; }
-.process-tools[open] > .register-heading svg { transform: rotate(180deg); }
 .register-switch {
   display: flex; flex-wrap: wrap; gap: 0 20px;
   margin: 0; padding: 0 clamp(14px, 2vw, 26px);
@@ -3223,7 +3194,7 @@ onBeforeUnmount(() => {
 .process-tools :deep(.register-toolbar button) { border: 0; padding: 5px 0; min-height: 30px; }
 .process-tools :deep(.register-toolbar button:hover:enabled) { text-decoration: underline; text-underline-offset: 3px; }
 .process-tools :deep(details) { padding: 0; border: 0; margin: 12px 0 16px; }
-.process-tools :deep(details > summary), .process-tools :deep(form button:not([type=button])) { color: var(--bg-surface); background: var(--wine-700); border-color: var(--wine-700); }
+.process-tools :deep(.register-create), .process-tools :deep(details > summary), .process-tools :deep(form button:not([type=button])) { color: var(--bg-surface); background: var(--wine-700); border-color: var(--wine-700); }
 .process-tools :deep(details > summary:hover), .process-tools :deep(form button:not([type=button]):hover:enabled) { background: #603044; }
 .process-tools :deep(details[open] > summary svg) { transform: rotate(45deg); }
 .process-tools :deep(.reading-details) { margin: 4px 0 0; }
@@ -3238,6 +3209,14 @@ onBeforeUnmount(() => {
 .process-tools :deep(form :is(input,select,textarea)) { color: var(--wine-900); background: var(--bg-surface); border: 1px solid #bbaea6; font: 400 .9rem/1.4 var(--font-sans); }
 .process-tools :deep(form p) { color: var(--text-muted); font-size: .8rem; }
 .process-tools :deep(form button) { justify-self: start; }
+.process-tools :deep(dialog form > label) {
+  align-self: stretch;
+  display: grid;
+  grid-template-rows: 1fr auto;
+  align-items: start;
+}
+.process-tools :deep(dialog form > label > :is(input, select)) { height: 42px; }
+.process-tools :deep(dialog form > button:last-child) { grid-column: 1 / -1; justify-self: end; }
 .process-tools :deep(.empty-register) { color: var(--text-muted); border-top: 1px solid var(--register-line); padding-top: 13px; }
 .process-tools :deep(article) { padding: 16px 0 4px; margin-top: 12px; border: 0; border-top: 1px solid var(--register-line); }
 .process-tools :deep(.reading-head) { justify-content: flex-start; margin-bottom: 8px; }
@@ -3250,7 +3229,6 @@ onBeforeUnmount(() => {
 .process-tools :deep(nav) { margin-top: 16px; }
 .process-tools :deep([role=alert]) { color: #8c3446; }
 .process-tools :deep(:focus-visible), .register-switch label:has(:focus-visible) { outline: 2px solid var(--wine-700); outline-offset: 3px; }
-.process-tools :deep(.simulation-panel) { margin: 0; border: 0; border-top: 1px solid var(--register-line); border-radius: 0 0 12px 12px; background: #f5f0e8; }
 @media(max-width: 650px) {
   .register-heading small { display: none; }
   .register-switch { gap: 0 12px; }
@@ -3297,10 +3275,10 @@ onBeforeUnmount(() => {
 .readings { border-block: 1px solid #dcd4ca; padding: 16px 0; }
 .readings > h2, .chart-main-title, .events-title h3, .ml-summary h2, .modal-title { font: 400 2rem/1.15 var(--font-serif); }
 .readings > h2 { margin-bottom: 16px; }
-.metrics-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 1rem 0; }
+.metrics-grid { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 1rem 0; }
 .metric-card { background: transparent; box-shadow: none; border: 0; border-radius: 0; padding: 0 14px; justify-content: flex-start; }
 .metric-card + .metric-card { border-left: 1px solid #dcd4ca; }
-.metric-card:nth-child(odd) { padding-left: 0; border-left: 0; }
+.metric-card:first-child { padding-left: 0; border-left: 0; }
 .metric-card-top { display: block; margin-bottom: 9px; }
 .metric-card-top > div:first-child { display: flex; flex-direction: column-reverse; }
 .metric-title { font-size: .86rem; margin: 0; }

@@ -85,7 +85,7 @@ async function guardar() {
         </label>
       </fieldset>
       <p v-if="error" role="alert">{{ error }} <button v-if="!listo" type="button" @click="cargar">Reintentar</button></p>
-      <p v-if="aviso || ocupado" role="status">{{ ocupado ? 'Procesando…' : aviso }}</p>
+      <LoadingSkeleton v-if="ocupado" /><p v-else-if="aviso" role="status">{{ aviso }}</p>
       <footer>
         <button type="button" :disabled="ocupado" @click="dialogo.close()">Cerrar</button>
         <button class="principal" :disabled="ocupado || !listo">Guardar entrada</button>

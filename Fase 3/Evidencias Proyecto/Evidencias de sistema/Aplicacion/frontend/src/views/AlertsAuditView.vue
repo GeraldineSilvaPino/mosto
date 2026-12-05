@@ -628,14 +628,16 @@ function exportarSeleccion() {
     <section class="balance" aria-labelledby="balance-title">
       <div class="balance-lead">
         <h2 id="balance-title">Balance de resolución</h2>
-        <strong>{{ displayMetric(metricas.tasa_resolucion_pct) }}<small v-if="metricas.tasa_resolucion_pct != null"> %</small></strong>
+        <LoadingSkeleton v-if="isLoading && metricas.total_alertas == null" />
+        <strong v-else>{{ displayMetric(metricas.tasa_resolucion_pct) }}<small v-if="metricas.tasa_resolucion_pct != null"> %</small></strong>
         <div class="ratio-track" aria-hidden="true"><i :style="{width: (metricas.tasa_resolucion_pct ?? 0) + '%'}"></i></div>
         <p v-if="metricas.total_alertas != null">{{ metricas.total_resueltas }} de {{ metricas.total_alertas }} incidencias resueltas</p>
       </div>
       <div class="balance-body">
         <label class="scope"><span>Bodega</span><span class="scope-picker"><select v-model="filterBodega" aria-label="Bodega"><option value="all">Todas las bodegas</option><option v-for="b in bodegas" :key="b.id" :value="b.id">{{ b.nombre }}</option></select><ChevronDown :size="15" aria-hidden="true"/></span></label>
         <label class="scope"><span>Historial de</span><span class="scope-picker"><select v-model="filterCuba" aria-label="Cuba"><option value="all">Todas las cubas</option><option v-for="c in cubasAvailable" :key="c.id" :value="c.id">{{ c.code }}</option></select><ChevronDown :size="15" aria-hidden="true"/></span></label>
-        <dl><div><dt>Alertas activas</dt><dd>{{ displayMetric(metricas.alertas_activas) }}</dd></div><div><dt>Críticas activas</dt><dd>{{ displayMetric(metricas.alertas_criticas) }}</dd></div><div><dt>Tiempo medio de resolución</dt><dd>{{ displayMetric(metricas.mttr_promedio_minutos) }} <small v-if="metricas.mttr_promedio_minutos != null">min</small></dd></div></dl>
+        <LoadingSkeleton v-if="isLoading && metricas.total_alertas == null" />
+        <dl v-else><div><dt>Alertas activas</dt><dd>{{ displayMetric(metricas.alertas_activas) }}</dd></div><div><dt>Críticas activas</dt><dd>{{ displayMetric(metricas.alertas_criticas) }}</dd></div><div><dt>Tiempo medio de resolución</dt><dd>{{ displayMetric(metricas.mttr_promedio_minutos) }} <small v-if="metricas.mttr_promedio_minutos != null">min</small></dd></div></dl>
       </div>
     </section>
 
@@ -650,7 +652,6 @@ function exportarSeleccion() {
           <strong>{{ hasLoadedLogs ? pendingCount : '—' }}</strong>
         </button>
       </header>
-      <p class="journal-window">La selección incluye las 500 incidencias más recientes y las anteriores que siguen abiertas. El CSV histórico incluye todas las fechas y cubas autorizadas.</p>
       <div class="journal-filters" :class="{expanded: filtersOpen}">
         <label class="journal-search"><Search :size="16"/><input v-model="searchQuery" aria-label="Buscar incidencias" type="search" placeholder="Buscar en el registro"></label>
         <button type="button" class="filter-toggle action" :aria-expanded="filtersOpen" aria-controls="audit-filters" @click="filtersOpen = !filtersOpen"><Filter :size="14"/>Filtros<span v-if="journalFilterCount"> ({{ journalFilterCount }})</span></button>
@@ -661,7 +662,8 @@ function exportarSeleccion() {
         </div>
         <button v-if="hasFilters" class="reset" @click="resetFilters">Limpiar filtros</button>
       </div>
-      <p v-if="!filteredLogs.length" class="ledger-empty">{{ isLoading && !hasLoadedLogs ? 'Consultando el historial…' : loadError && !hasLoadedLogs ? 'Historial no disponible' : showingPending && !pendingCount ? 'No quedan incidencias por atender.' : hasFilters ? 'Sin incidencias para esta búsqueda' : 'Todavía no hay incidencias registradas.' }}</p>
+      <LoadingSkeleton v-if="isLoading && !hasLoadedLogs" />
+      <p v-else-if="!filteredLogs.length" class="ledger-empty">{{ loadError && !hasLoadedLogs ? 'Historial no disponible' : showingPending && !pendingCount ? 'No quedan incidencias por atender.' : hasFilters ? 'Sin incidencias para esta búsqueda' : 'Todavía no hay incidencias registradas.' }}</p>
       <section v-for="day in journalDays" :key="day.key" class="ledger-day">
         <h3><Calendar :size="15"/>{{ day.label }}</h3>
         <ul>
@@ -853,7 +855,6 @@ function exportarSeleccion() {
 </template>
 
 <style scoped>
-.journal-window { margin: 0 21px 12px; font-size: .85rem; }
 .audit-load-error { padding: 12px; color: #92400e; background: #fffbeb; border: 1px solid #f59e0b; border-radius: 8px; }
 /* =========================================
    ESTILOS DE HISTORIAL DE ALERTAS / AUDITORÍA

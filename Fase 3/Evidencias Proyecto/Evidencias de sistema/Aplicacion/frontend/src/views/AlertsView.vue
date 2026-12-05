@@ -419,7 +419,8 @@ onBeforeUnmount(() => {
     <p role="status">Resumen de las últimas 500 alertas como máximo. Los filtros afectan a la tabla; el historial completo y su MTTR están en Auditoría.</p>
     <p v-if="fetchError && alerts.length" role="alert">No se pudo actualizar: se muestran los últimos datos recibidos.</p>
     <!-- Barra de Tarjetas KPIs -->
-    <section class="kpi-grid">
+    <LoadingSkeleton v-if="isLoading && !alerts.length" layout="cards" />
+    <section v-else class="kpi-grid">
       <!-- 1. Críticas -->
       <div
         class="kpi-card kpi-card--danger"
@@ -545,10 +546,7 @@ onBeforeUnmount(() => {
     <!-- Lista / Tabla de Alertas -->
     <section class="alerts-table-container">
       <!-- Loading State -->
-      <div v-if="isLoading && alerts.length === 0" class="state-banner loading-state">
-        <RefreshCw :size="32" class="animate-spin text-wine" />
-        <p>Conectando con el servidor MOSTO y consultando alertas...</p>
-      </div>
+      <LoadingSkeleton v-if="isLoading && alerts.length === 0" />
 
       <!-- Error State -->
       <div v-else-if="fetchError && alerts.length === 0" class="state-banner error-state">

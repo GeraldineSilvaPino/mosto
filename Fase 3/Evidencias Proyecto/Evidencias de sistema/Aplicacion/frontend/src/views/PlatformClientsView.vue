@@ -64,11 +64,13 @@ function salir() { authService.cerrarSesion(); router.replace('/login') }
 <template>
   <main class="clientes">
     <header><h1>Empresas cliente</h1><button type="button" @click="salir">Cerrar sesión</button></header>
-    <button class="principal" type="button" @click="abrir()">Registrar empresa</button>
-    <CatalogosPlataforma />
+    <div class="acciones">
+      <button class="principal" type="button" @click="abrir()">Registrar empresa</button>
+      <CatalogosPlataforma />
+    </div>
     <p v-if="aviso" role="status">{{ aviso }}</p>
     <p v-if="error" role="alert">{{ error }} <button @click="cargar">Reintentar</button></p>
-    <p v-else-if="cargando" role="status">Cargando empresas…</p>
+    <LoadingSkeleton v-else-if="cargando" />
     <p v-else-if="!clientes.length">Aún no hay empresas registradas.</p>
     <ul v-else>
       <li v-for="c in clientes" :key="c.id">
@@ -97,6 +99,10 @@ function salir() { authService.cerrarSesion(); router.replace('/login') }
 </template>
 
 <style scoped>
+.clientes h1 { font: 400 clamp(2.5rem,4vw,3.25rem)/1.08 'Instrument Serif',Georgia,serif; }
+.acciones { display: flex; flex-wrap: wrap; gap: .65rem; margin-bottom: 1.5rem; }
+.clientes ul { background: #fffdf9; border: 1px solid #dbd2cc; border-radius: 12px; padding-inline: 1rem; }
+.clientes li:last-child { border-bottom: 0; }
 .clientes { max-width: 64rem; margin: 0 auto; padding: clamp(1rem,4vw,3rem); color: var(--text-primary); }
 header, li, footer { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; }
 header { justify-content: space-between; margin-bottom: 1.5rem; }

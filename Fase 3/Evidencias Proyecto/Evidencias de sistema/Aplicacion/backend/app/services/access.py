@@ -7,11 +7,11 @@ from dataclasses import dataclass
 from functools import lru_cache
 
 from fastapi import Depends, HTTPException, Request
-from sqlalchemy import func, and_, event, inspect, or_, select
+from sqlalchemy import text, func, and_, event, inspect, or_, select
 from sqlalchemy.orm import with_loader_criteria
 
 from app import models as m
-from app.database import get_db
+from app.database import get_db, settings
 from app.services.auth_service import token_user_id
 
 
@@ -278,6 +278,27 @@ def install_scope(db, context):
     event.listen(db, "before_flush", validate_flush)
 
 
+def activate_web_role(db, company_id, *, platform=False):
+    """Scope the production role to this authenticated request, including post-commit reads."""
+    if settings.environment != "production":
+        return
+
+    def configure(connection):
+        connection.exec_driver_sql("SET LOCAL ROLE mosto_web")
+        connection.execute(text(
+            "SELECT set_config('mosto.empresa', :company, true), "
+            "set_config('mosto.ambito', :scope, true)"
+        ), {"company": str(company_id or ""), "scope": "plataforma" if platform else "empresa"})
+
+    # Access resolution already started a transaction on this session.
+    configure(db.connection())
+
+    @event.listens_for(db, "after_begin")
+    def configure_next_transaction(session, transaction, connection):
+        if not transaction.nested:
+            configure(connection)
+
+
 @lru_cache
 def business_db(policy="operations"):
     if policy not in WRITE_ROLES:
@@ -290,6 +311,7 @@ def business_db(policy="operations"):
         warehouses = tuple(i for i, _, role in access.memberships if not writable or role in WRITE_ROLES[policy])
         if not warehouses:
             raise HTTPException(403, "Sin permisos para esta operación")
+        activate_web_role(db, access.company_id)
         db.expunge_all()
         install_scope(db, AccessContext(access.user_id, access.company_id, warehouses,
                                         access.company_admin, policy, writable))
@@ -336,4 +358,5 @@ def require_platform_admin(user_id: int = Depends(token_user_id), db=Depends(get
         raise HTTPException(401, "Cuenta no disponible")
     if not is_platform_admin(user):
         raise HTTPException(403, "Se requiere una cuenta de administración de plataforma")
+    activate_web_role(db, None, platform=True)
     return user

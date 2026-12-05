@@ -201,7 +201,8 @@ async function submit() {
             </button>
           </li>
         </ul>
-        <p v-else class="notice">{{ ready ? (devices.length ? 'Ningún equipo cumple los criterios de revisión.' : 'Aún no hay equipos registrados.') : loadError ? 'Revisión no disponible.' : 'Consultando los equipos…' }}</p>
+        <LoadingSkeleton v-else-if="!ready && !loadError" />
+        <p v-else class="notice">{{ ready ? (devices.length ? 'Ningún equipo cumple los criterios de revisión.' : 'Aún no hay equipos registrados.') : 'Revisión no disponible.' }}</p>
         <footer v-if="pages > 1" class="pager">
           <span aria-live="polite">{{ page * pageSize + 1 }}–{{ Math.min((page+1)*pageSize, queue.length) }} de {{ queue.length }} equipos</span>
           <button aria-label="Equipos anteriores" :disabled="page === 0" @click="page--"><ChevronLeft :size="16"/></button>
@@ -219,7 +220,8 @@ async function submit() {
             </button>
           </li>
         </ul>
-        <p v-else class="notice">{{ tankError || loadError ? 'Cobertura no disponible.' : loading ? 'Consultando cobertura…' : 'Sin cubas registradas.' }}</p>
+        <LoadingSkeleton v-else-if="loading && !tankError && !loadError" />
+        <p v-else class="notice">{{ tankError || loadError ? 'Cobertura no disponible.' : 'Sin cubas registradas.' }}</p>
       </section>
     </div>
 
@@ -245,7 +247,8 @@ async function submit() {
           </button>
         </li>
       </ul>
-      <p v-else class="notice">{{ !ready ? (loadError ? 'Inventario no disponible.' : 'Consultando inventario…') : filtersActive ? 'Sin equipos para estos filtros.' : 'Todavía no hay dispositivos registrados.' }}</p>
+      <LoadingSkeleton v-else-if="!ready && !loadError" />
+      <p v-else class="notice">{{ !ready ? 'Inventario no disponible.' : filtersActive ? 'Sin equipos para estos filtros.' : 'Todavía no hay dispositivos registrados.' }}</p>
     </section>
 
     <dialog ref="modal" aria-labelledby="device-title" @cancel.prevent="closeDialog" @click.self="closeDialog">
@@ -285,7 +288,7 @@ async function submit() {
         <form v-else-if="mode" class="editor" @submit.prevent="submit">
           <template v-if="mode === 'pair'">
             <label>Dirección MAC<input v-model.trim="draft.mac" required placeholder="24:6F:28:00:00:01" pattern="([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}" :disabled="saving"/></label>
-            <label>Modelo<select v-model="draft.modelId" required :disabled="saving || cargandoModelos"><option disabled value="">Seleccionar modelo</option><option v-for="m in modelos" :key="m.id" :value="m.id">{{ [m.marca, m.modelo, m.version].filter(Boolean).join(' · ') }}</option></select></label>
+            <label>Modelo<LoadingSkeleton v-if="cargandoModelos" /><select v-else v-model="draft.modelId" required :disabled="saving || cargandoModelos"><option disabled value="">Seleccionar modelo</option><option v-for="m in modelos" :key="m.id" :value="m.id">{{ [m.marca, m.modelo, m.version].filter(Boolean).join(' · ') }}</option></select></label>
             <label>Sensor<select v-model="draft.sensorType" :disabled="saving"><option v-for="(label,key) in sensorNames" :key="key" :value="key">{{ label }} · {{ key }}</option></select></label>
             <label v-if="draft.estado === 'activo'">Cuba<select v-model="draft.cubaId" :disabled="saving"><option value="">Sin asignar</option><option v-for="c in destinos" :key="c.id" :value="c.id">{{ c.nombre || c.codigo_cuba }}</option></select></label>
           </template>

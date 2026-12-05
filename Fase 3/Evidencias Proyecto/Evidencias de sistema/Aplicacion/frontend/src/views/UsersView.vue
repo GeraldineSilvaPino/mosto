@@ -209,7 +209,8 @@ async function save() {
         </div>
         <p v-else class="empty" role="status">{{ team.length ? 'Ninguna persona coincide con estos filtros.' : 'Todavía no hay personas asignadas a esta bodega.' }}</p>
       </template>
-      <p v-else class="empty" role="status">{{ loading ? 'Consultando el equipo…' : 'Sin bodegas disponibles.' }}</p>
+      <LoadingSkeleton v-else-if="loading" />
+      <p v-else class="empty" role="status">Sin bodegas disponibles.</p>
     </section>
 
     <dialog ref="dialog" aria-labelledby="member-title" @cancel.prevent="close" @click.self="close">

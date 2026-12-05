@@ -11,7 +11,7 @@ from app.simulation.worker import FleetConfig, EmitterConfig
 from app.telemetry_contract import CalibrationCreate
 
 
-def create_winery_fleet(db, warehouse, profile, material, model, actor):
+def create_winery_fleet(db, warehouse, profile, material, model, actor, *, physical_reserve=True, tank_prefix="SIM", mac_group=0):
     if db.query(m.Cuba).filter_by(bodega_id=warehouse.id).first():
         raise ValueError("Fleet creation requires an empty tank inventory")
     if profile.bodega_id != warehouse.id or not profile.activo or actor.empresa_id != warehouse.empresa_id:
@@ -27,11 +27,13 @@ def create_winery_fleet(db, warehouse, profile, material, model, actor):
         ("nutrient_depletion", 93, 24.4, 22.5, 3.60),
         ("slow", 122, 24.0, 20.5, 3.53),
     ]
+    if not physical_reserve:
+        batches.append(("healthy", 52, 23.7, 21.2, 3.51))
     for index, (scenario, age, brix, temp, ph) in enumerate(batches, 1):
         start = now - timedelta(hours=age)
-        tank = m.Cuba(codigo=f"SIM-{index:02}", bodega_id=warehouse.id, material_id=material.id,
-                      sector_cuba="Fermentación", cap_litros=10000, estado_operativo="en_uso")
-        device = m.Dispositivo(mac_address=f"02:4D:53:54:00:{index:02X}", empresa_id=warehouse.empresa_id,
+        tank = m.Cuba(codigo=f"{tank_prefix}-{index:02}", bodega_id=warehouse.id, material_id=material.id,
+                      sector_cuba="FermentaciÃ³n", cap_litros=10000, estado_operativo="en_uso")
+        device = m.Dispositivo(mac_address=f"02:4D:53:54:{mac_group:02X}:{index:02X}", empresa_id=warehouse.empresa_id,
                                modelo_id=model.id, tipo_dispositivo="DUAL", firmware_version=MODEL_VERSION,
                                estado="activo", origen="simulado")
         db.add_all([tank, device])
@@ -57,7 +59,8 @@ def create_winery_fleet(db, warehouse, profile, material, model, actor):
         keys[key] = token
         devices.append(EmitterConfig(device_id=device.id, calibration_id=calibration.id, simulation=spec,
                                      key_env=key, first_sequence=(age-25)*12, initial_ph=ph))
-    db.add(m.Cuba(codigo="REAL-06", bodega_id=warehouse.id, material_id=material.id,
-                  sector_cuba="Sensores físicos", cap_litros=10000, estado_operativo="disponible"))
+    if physical_reserve:
+        db.add(m.Cuba(codigo="REAL-06", bodega_id=warehouse.id, material_id=material.id,
+                  sector_cuba="Sensores fÃ­sicos", cap_litros=10000, estado_operativo="disponible"))
     db.flush()
     return FleetConfig(base_url="http://backend:8000", devices=devices), keys

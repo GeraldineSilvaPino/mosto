@@ -67,8 +67,8 @@ async function guardar() {
           <label>Código<input v-model.trim="datos.codigo_cuba" maxlength="50" required></label>
           <label>Capacidad (litros)<input v-model="datos.capacidad_lts" type="number" min="0.01" max="99999999.99" step="0.01" required></label>
           <label>Sector<input v-model.trim="datos.ubicacion_en_bodega" maxlength="50" required></label>
-          <label>Material<select v-model="datos.material_id" required>
-            <option value="" disabled>{{ cargando ? 'Cargando materiales…' : 'Selecciona un material' }}</option>
+          <label>Material<LoadingSkeleton v-if="cargando" /><select v-else v-model="datos.material_id" required>
+            <option value="" disabled>Selecciona un material</option>
             <option v-for="m in materiales" :key="m.id" :value="m.id">{{ m.nombre }}</option>
           </select></label>
           <label>Fecha de instalación<input v-model="datos.fecha_instalacion" type="date" required></label>

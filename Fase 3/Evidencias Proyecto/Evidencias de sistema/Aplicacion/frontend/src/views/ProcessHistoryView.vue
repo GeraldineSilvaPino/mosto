@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import masterService from '../services/masterService'
 import cubaService from '../services/cubaService'
 import api from '../services/api'
@@ -9,10 +9,15 @@ import ManualMeasurementsPanel from '../components/ManualMeasurementsPanel.vue'
 import InterventionsPanel from '../components/InterventionsPanel.vue'
 
 const route = useRoute()
+const router = useRouter()
+const cuba = computed({
+  get: () => Number(route.query.cuba) || '',
+  set: value => router.replace({ query: { ...route.query, cuba: value || undefined } })
+})
 const processes = ref([]), process = ref(null), error = ref(''), listError = ref(''), busy = ref(false)
 const revision = ref(0)
 const filter = ref('todos'), selected = computed(() => String(route.params.id || ''))
-const bodega = ref(''), cuba = ref(''), cepa = ref(''), desde = ref(''), hasta = ref('')
+const bodega = ref(''), cepa = ref(''), desde = ref(''), hasta = ref('')
 const bodegas = ref([]), cubas = ref([]), cepas = ref([]), catalogError = ref('')
 const offset = ref(0), total = ref(0), limit = 20
 const listBusy = ref(false)
@@ -79,8 +84,8 @@ onBeforeUnmount(() => { generation++; controller?.abort(); listController?.abort
       <label>Bodega<select v-model="bodega" @change="cuba = ''"><option value="">Todas</option><option v-for="b in bodegas" :key="b.id" :value="b.id">{{ b.nombre }}</option></select></label>
       <label>Cuba<select v-model="cuba"><option value="">Todas</option><option v-for="t in destinos" :key="t.id" :value="t.id">{{ t.codigo_cuba }}</option></select></label>
       <label>Variedad<select v-model="cepa"><option value="">Todas</option><option v-for="v in cepas" :key="v.id" :value="v.id">{{ v.name }}</option></select></label>
-      <label>Inicio desde<input type="date" v-model="desde" :max="hasta || undefined"></label>
-      <label>Inicio hasta<input type="date" v-model="hasta" :min="desde || undefined"></label>
+      <label>Inicio desde<input class="date-control" type="date" v-model="desde" :max="hasta || undefined"></label>
+      <label>Inicio hasta<input class="date-control" type="date" v-model="hasta" :min="desde || undefined"></label>
       <button @click="revision++; loadList(); loadProcess()">Actualizar</button>
     </div>
     <p v-if="catalogError" role="alert">{{ catalogError }} <button @click="cargarFiltros">Reintentar</button></p>
@@ -93,7 +98,7 @@ onBeforeUnmount(() => { generation++; controller?.abort(); listController?.abort
       <table><caption>Fermentaciones · {{ total }}</caption>
         <thead><tr><th>Cuba y lote</th><th>Variedad</th><th>Perfil</th><th>Volumen</th><th>Inicio</th><th>Cierre</th><th>Estado</th></tr></thead>
         <tbody><tr v-for="lote in processes" :key="lote.id">
-          <th scope="row"><RouterLink :to="'/procesos/' + lote.id" :aria-current="String(lote.id) === selected ? 'page' : undefined">{{ lote.codigo_cuba }} · #{{ lote.id }}</RouterLink></th>
+          <th scope="row"><RouterLink :to="{ name: 'ProcessHistory', params: { id: lote.id }, query: route.query }" :aria-current="String(lote.id) === selected ? 'page' : undefined">{{ lote.codigo_cuba }} · #{{ lote.id }}</RouterLink></th>
           <td>{{ lote.cepa_nombre || 'Sin registro' }}</td><td>{{ lote.perfil_nombre || 'Sin registro' }}</td>
           <td>{{ lote.volumen_litros != null ? lote.volumen_litros + ' L' : 'Sin registro' }}</td><td>{{ date(lote.fecha_inicio) }}</td>
           <td>{{ lote.fecha_real_fin ? date(lote.fecha_real_fin) : '—' }}</td>
@@ -101,18 +106,17 @@ onBeforeUnmount(() => { generation++; controller?.abort(); listController?.abort
         </tr></tbody>
       </table>
     </div>
-    <p v-if="listBusy" role="status">Consultando fermentaciones…</p>
+    <LoadingSkeleton v-if="listBusy" />
     <p v-else-if="!listError && !processes.length">No hay fermentaciones que coincidan con los filtros.</p>
     <p v-if="listError" role="alert">{{ listError }}</p>
-    <p v-if="busy" role="status">Consultando proceso…</p>
+    <LoadingSkeleton v-if="busy" />
     <p v-if="error" role="alert">{{ error }}</p>
     <p v-if="!selected">Selecciona un proceso para consultar su evidencia.</p>
     <template v-if="process">
       <section class="summary" aria-label="Proceso seleccionado">
         <h2>{{ process.codigo_cuba }} · proceso #{{ process.id }}</h2>
-        <p>Estado actual: {{ process.estado }} · Inicio: {{ date(process.fecha_inicio) }} · {{ process.fecha_real_fin ? `Cierre: ${date(process.fecha_real_fin)}` : 'En curso' }}</p>
+        <p>Estado actual: {{ estados[process.estado] || process.estado }} · Inicio: {{ date(process.fecha_inicio) }} · {{ process.fecha_real_fin ? `Cierre: ${date(process.fecha_real_fin)}` : 'En curso' }}</p>
         <p>Perfil: {{ process.perfil_nombre || 'Sin perfil registrado' }} <span v-if="process.volumen_litros != null">· Volumen: {{ process.volumen_litros }} L</span></p>
-        <p v-if="process.densidad_cierre != null">Densidad medida al cierre: {{ process.densidad_cierre }} SG</p>
         <p v-if="process.brix_final != null">°Brix al cierre: {{ process.brix_final }}</p>
         <p v-if="process.motivo_cierre">Observaciones de cierre: {{ process.motivo_cierre }}</p>
         <RouterLink :to="{ path: '/bitacora', query: { proceso: process.id } }">Bitácora de la fermentación</RouterLink>
@@ -133,13 +137,17 @@ onBeforeUnmount(() => { generation++; controller?.abort(); listController?.abort
 .lista-procesos .activo { font-weight: 700; color: var(--text-primary); }
 
 .process-history { display: grid; gap: 1rem; color: var(--text-primary); }
-.process-history h1 { font-size: clamp(1.45rem, 2vw, 1.85rem); }
+.process-history h1 { font: 400 clamp(2.5rem, 4vw, 3.25rem)/1.08 var(--sidebar-display); color: #30232a; }
+.controls:first-of-type { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); padding: 1rem; border: 1px solid #dbd2cc; border-radius: 12px; background: #fffdf9; }
 .controls > label, .controls select { min-width: 0; }
 .controls > label { grid-template-columns: minmax(0, 1fr); }
 .controls { display: flex; flex-wrap: wrap; gap: 16px; align-items: end; }
-label { display: grid; gap: 6px; max-width: 100%; }
-select, button { padding: 10px; border: 1px solid #8a7b85; border-radius: 6px; font: inherit; max-width: 100%; }
-button { background: #66324c; color: white; cursor: pointer; }
+label { display: grid; gap: 6px; font-size: .82rem; font-weight: 600; max-width: 100%; }
+select, button { min-height: 2.5rem; padding: 6px 10px; background: #fffdf9; color: #30232a; border: 1px solid #8a7b85; border-radius: 6px; font: inherit; max-width: 100%; }
+button:disabled { opacity: .55; cursor: default; }
+button { background: #763c51; color: white; cursor: pointer; }
+.summary a { display: inline-block; margin: .6rem 1rem 0 0; color: #763c51; text-decoration: underline; }
+.lista-procesos th a { color: #763c51; text-decoration: underline; text-underline-offset: .2em; }
 .summary { margin-top: 20px; padding: 20px; border: 1px solid #d8c8ce; border-radius: 12px; background: white; }
-[role=alert] { color: #9a193f; } :focus-visible { outline: 3px solid #2185a3; outline-offset: 3px; }
+[role=alert] { color: #9a193f; } :focus-visible { outline: 3px solid #763c51; outline-offset: 3px; }
 </style>

@@ -52,7 +52,7 @@ function page(delta) { offset.value += delta; load() }
     <h3>Ajustes térmicos del proceso</h3>
     <p>Cada aprobación registra autor, motivo y hora de vigencia. La banda inicial y los ajustes anteriores se conservan.</p>
     <button type="button" :disabled="busy" @click="load(true)">Actualizar ajustes</button>
-    <p v-if="busy" role="status">Procesando ajustes…</p>
+    <LoadingSkeleton v-if="busy" />
     <p v-if="error" role="alert">{{ error }}</p>
     <p v-if="message" role="status">{{ message }}</p>
     <template v-if="context">

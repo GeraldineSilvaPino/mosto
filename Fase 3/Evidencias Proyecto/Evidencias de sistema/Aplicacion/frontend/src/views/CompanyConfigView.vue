@@ -124,7 +124,7 @@ onMounted(load)
         <Pencil :size="15" /> Editar ficha
       </button>
     </header>
-    <p v-if="loading" role="status">Cargando ficha de la viña…</p>
+    <LoadingSkeleton v-if="loading" />
     <div v-else-if="loadError" class="load-error">
       <p role="alert">{{ loadError }}</p><button class="btn" @click="load">Reintentar</button>
     </div>

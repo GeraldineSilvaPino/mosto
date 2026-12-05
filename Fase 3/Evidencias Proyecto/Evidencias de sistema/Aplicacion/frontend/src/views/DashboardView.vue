@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Activity, ArrowRight, ArrowUpRight, Check, ChevronRight, Cylinder, Droplets, LayoutGrid, ListFilter, RefreshCw, Thermometer, TriangleAlert } from 'lucide-vue-next'
 import { lecturaVigente, useRelojMonitor } from '../services/frescura'
+import authService from '../services/authService'
 import AltaCuba from '../components/AltaCuba.vue'
 import TankAtlas from '../components/TankAtlas.vue'
 import cubaService from '../services/cubaService'
@@ -16,6 +17,8 @@ const cubas = computed(() => recibidas.value.map(({ item, previa }) => mapearCub
 const busy = ref(false)
 const error = ref('')
 const lastSync = ref(null)
+const warehouse = ref('')
+const bodegas = authService.obtenerUsuarioSesion()?.memberships || []
 const variety = ref('')
 const status = ref('')
 const onlyRisk = ref(false)
@@ -57,7 +60,7 @@ function mapearCuba(item, previa) {
   }
   const diferencia = temperatura != null && previa?.temperatura != null ? temperatura - previa.temperatura : 0
   return {
-    id: item.id, codigo: item.codigo_cuba || 'Cuba ' + item.id, variedad: item.variedad || '', lote: item.lote || (item.proceso_activo_id ? 'Proceso #' + item.proceso_activo_id : ''),
+    id: item.id, bodegaId: item.bodega_id, codigo: item.codigo_cuba || 'Cuba ' + item.id, variedad: item.variedad || '', lote: item.lote || (item.proceso_activo_id ? 'Proceso #' + item.proceso_activo_id : ''),
     temperatura, temperaturaTexto: medida(temperatura, '°C'), tempMin, tempMax, brix: numero(item.ultimos_brix),
     volumen, capacidad, llenado: volumen != null && volumen >= 0 && capacidad > 0 ? Math.round(100 * volumen / capacidad) : null,
     vigente, estado, estadoLabel: item.ultima_lectura_timestamp && !vigente ? 'Lectura antigua' : estados[estado].label, diagnostico, enUso,
@@ -91,7 +94,7 @@ const enRiesgo = c => c.estado === 'critico' || c.estado === 'advertencia'
 const seleccion = computed(() => {
   const q = query.value.toLocaleLowerCase('es')
   return cubas.value.filter(c =>
-    (!variety.value || c.variedad === variety.value) && (!status.value || c.estado === status.value) &&
+    (!warehouse.value || c.bodegaId === warehouse.value) && (!variety.value || c.variedad === variety.value) && (!status.value || c.estado === status.value) &&
     (!onlyRisk.value || enRiesgo(c)) && (!q || [c.codigo, c.variedad, c.lote].some(s => s.toLocaleLowerCase('es').includes(q))))
 })
 const porPrioridad = computed(() => [...seleccion.value].sort((a, b) => estados[a.estado].order - estados[b.estado].order || a.id - b.id))
@@ -107,10 +110,10 @@ const metricas = computed(() => {
     dentro: evaluadas ? Math.round(100 * (evaluadas - riesgos.value.length) / evaluadas) : null
   }
 })
-const filtrosActivos = computed(() => Boolean(query.value || variety.value || status.value || onlyRisk.value))
+const filtrosActivos = computed(() => Boolean(warehouse.value || query.value || variety.value || status.value || onlyRisk.value))
 const escalaBrix = computed(() => Math.max(25, ...seleccion.value.map(c => c.brix ?? 0)))
 function limpiarFiltros() {
-  variety.value = status.value = ''
+  warehouse.value = variety.value = status.value = ''
   onlyRisk.value = false
   if (query.value) {
     const { q, ...resto } = route.query
@@ -158,6 +161,7 @@ onBeforeUnmount(() => clearInterval(pollInterval))
     </nav>
     <div class="filters">
       <ListFilter :size="17" aria-hidden="true" />
+      <select v-model="warehouse" aria-label="Bodega"><option value="">Todas las bodegas</option><option v-for="b in bodegas" :key="b.bodega_id" :value="b.bodega_id">{{ b.bodega_nombre }}</option></select>
       <select v-model="variety" aria-label="Cepa"><option value="">Todas las cepas</option><option v-for="v in variedades" :key="v">{{ v }}</option></select>
       <select v-model="status" aria-label="Estado"><option value="">Todos los estados</option><option v-for="(e, key) in estados" :key="key" :value="key">{{ e.label }}</option></select>
       <button type="button" role="switch" :aria-checked="onlyRisk" class="risk-switch" @click="onlyRisk = !onlyRisk"><span class="switch-track"></span>Fuera del rango térmico</button>
@@ -166,7 +170,7 @@ onBeforeUnmount(() => clearInterval(pollInterval))
     </div>
 
     <div v-if="error" class="feedback" role="alert"><TriangleAlert :size="19"/><div><strong>Sin conexión con la telemetría</strong><p>{{ lastSync ? 'Mostrando los datos recibidos a las ' + hora.format(lastSync) + '.' : 'Todavía no hay una lectura disponible.' }}</p></div><button @click="sincronizar" :disabled="busy">Reintentar</button></div>
-    <div v-if="!lastSync && !error" class="empty" role="status">Cargando telemetría de las cubas…</div>
+    <LoadingSkeleton layout="cards" v-if="!lastSync && !error" />
     <template v-if="lastSync">
       <section v-if="!seleccion.length" class="empty">
         <Cylinder :size="23"/><h2>{{ filtrosActivos ? 'Sin cubas para esta selección' : 'Todavía no hay cubas registradas' }}</h2>

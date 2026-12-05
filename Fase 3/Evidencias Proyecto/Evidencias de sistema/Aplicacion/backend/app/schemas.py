@@ -124,6 +124,7 @@ class CubaCreateIn(BaseModel):
 
 
 class CubaOut(BaseModel):
+    escenarios_demo: bool = False
     material_id: Optional[int] = None
     fecha_instalacion: Optional[date] = None
     bodega_id: Optional[int] = None

@@ -116,9 +116,11 @@ def intervention_options(process_id: int, alerta_id: int | None = Query(None, gt
 @router.get("")
 def list_measurements(fermentacion_id: int = Query(..., gt=0), alerta_id: int | None = Query(None, gt=0),
                       limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0),
-                      db: Session = Depends(db_scope)):
+                      incluir_densidad: bool = True, db: Session = Depends(db_scope)):
     require(db, m.ProcesoFermentacion, fermentacion_id)
     query = db.query(m.MedicionManual).filter_by(fermentacion_id=fermentacion_id)
+    if not incluir_densidad:
+        query = query.filter(m.MedicionManual.variable != "densidad")
     if alerta_id is not None:
         alert = require(db, m.EventoAlerta, alerta_id)
         if alert.fermentacion_id != fermentacion_id:

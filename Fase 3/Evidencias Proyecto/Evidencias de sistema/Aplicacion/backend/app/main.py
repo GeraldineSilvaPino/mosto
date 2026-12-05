@@ -67,6 +67,11 @@ def readiness():
             scripts = ScriptDirectory.from_config(Config(str(Path(__file__).resolve().parents[1] / "alembic.ini")))
             if set(MigrationContext.configure(connection).get_current_heads()) != set(scripts.get_heads()):
                 return JSONResponse(status_code=503, content={"status": "not_ready", "database": "migration_required"})
+            if settings.environment == "production":
+                # La conexión revierte el rol local al salir de esta comprobación.
+                connection.execute(text('SELECT * FROM "PROCESO_FERMENTACION" LIMIT 0'))
+                connection.execute(text("SET LOCAL ROLE mosto_web"))
+                connection.execute(text('SELECT id FROM "CUBA" LIMIT 0'))
     except Exception:
         return JSONResponse(status_code=503, content={"status": "not_ready", "database": "unavailable_or_uninitialized"})
     return {"status": "ready", "database": "reachable", "environment": settings.environment}

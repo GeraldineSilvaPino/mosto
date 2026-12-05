@@ -1,9 +1,11 @@
 <script setup>
+import RegisterEntry from './RegisterEntry.vue'
 import { computed, ref, watch } from 'vue'
 import api from '../services/api'
-import { Plus, RefreshCw } from 'lucide-vue-next'
+import { RefreshCw } from 'lucide-vue-next'
 
-const props = defineProps({ processId: { type: Number, required: true }, alertId: Number, inRegister: Boolean, linksRevision: Number })
+const editor = ref(null)
+const props = defineProps({ processId: { type: Number, required: true }, alertId: Number, canCreate: Boolean, inRegister: Boolean, linksRevision: Number })
 const emit = defineEmits(['changed'])
 const rows = ref([]), total = ref(0), offset = ref(0), context = ref(null)
 const interventions = ref([]), interventionTotal = ref(0), linkingBusy = ref(false), linkingError = ref('')
@@ -21,6 +23,7 @@ const localDate = value => {
 }
 const blank = () => ({ variable: 'brix_aparente', valor: '', metodo: 'refractometro', instrumento: '', evidencia: '', observado_en: localDate(Date.now()), intervencion_id: null })
 const form = ref(blank()), size = 10
+const variablesVisibles = computed(() => Object.fromEntries(Object.entries(context.value?.catalogo || {}).filter(([key]) => key !== 'densidad')))
 const definition = computed(() => context.value?.catalogo[form.value.variable])
 const date = value => new Date(value).toLocaleString('es-CL')
 const methods = { termometro: 'Termómetro', refractometro: 'Refractómetro', densimetro_brix: 'Densímetro con escala Brix', densimetro: 'Densímetro', phmetro: 'Medidor de pH' }
@@ -29,21 +32,30 @@ let generation = 0
 let linkGeneration = 0
 const detail = err => typeof err.response?.data?.detail === 'string' ? err.response.data.detail : (err.message || 'No se pudo guardar o consultar. Revisa los campos y reintenta.')
 
+const listing = ref(false)
 async function load() {
   const token = ++generation
-  busy.value = true; error.value = ''; rows.value = []; total.value = 0; context.value = null
-  try {
-    const [list, metadata] = await Promise.all([
-      api.get('/api/mediciones-manuales', { params: { fermentacion_id: props.processId, alerta_id: props.alertId, limit: size, offset: offset.value } }),
-      api.get(`/api/mediciones-manuales/contexto/${props.processId}`)
-    ])
-    if (token !== generation) return
-    rows.value = list.data.items; total.value = list.data.total; context.value = metadata.data
-  } catch (err) { if (token === generation) error.value = detail(err) }
-  finally { if (token === generation) busy.value = false }
+  listing.value = true
+  error.value = ''
+  rows.value = []
+  total.value = 0
+  context.value = null
+  const report = err => { if (token === generation) error.value = detail(err) }
+  await Promise.all([
+    api.get('/api/mediciones-manuales', { params: { fermentacion_id: props.processId, alerta_id: props.alertId, incluir_densidad: false, limit: size, offset: offset.value } }).then(({ data }) => {
+      if (token !== generation) return
+      rows.value = data.items
+      total.value = data.total
+    }).catch(report),
+    api.get(`/api/mediciones-manuales/contexto/${props.processId}`).then(({ data }) => {
+      if (token !== generation) return
+      context.value = data
+    }).catch(report)
+  ])
+  if (token === generation) listing.value = false
 }
 watch(() => [props.processId, props.alertId], () => {
-  offset.value = 0; annulling.value = null; reason.value = ''; message.value = ''; form.value = blank(); pending.clear(); load()
+  busy.value = false; offset.value = 0; annulling.value = null; reason.value = ''; message.value = ''; form.value = blank(); pending.clear(); load()
   loadInterventions(true)
 }, { immediate: true })
 
@@ -73,7 +85,7 @@ async function save(path, payload, reset) {
   try {
     await api.post(path, { ...payload, request_id: pending.get(signature) })
     if (token !== generation) return
-    pending.delete(signature); reset(); message.value = 'Registro guardado.'; emit('changed'); await load()
+    pending.delete(signature); reset(); message.value = 'Registro guardado.'; busy.value = false; emit('changed'); await load()
   } catch (err) { if (token === generation) error.value = detail(err) }
   finally { if (token === generation) busy.value = false }
 }
@@ -85,7 +97,7 @@ function record() {
   return save('/api/mediciones-manuales', {
     ...form.value, valor: Number(form.value.valor), observado_en: observed.toISOString(), unidad: definition.value.unidad,
     fermentacion_id: props.processId, alerta_id: props.alertId || null
-  }, () => { form.value = blank(); offset.value = 0 })
+  }, () => { editor.value?.close(); form.value = blank(); offset.value = 0 })
 }
 function annul() {
   return save(`/api/mediciones-manuales/${annulling.value}/anular`, { motivo: reason.value }, () => { annulling.value = null; reason.value = '' })
@@ -96,23 +108,22 @@ function page(delta) { offset.value += delta; annulling.value = null; load() }
 <template>
   <section class="manual-measurements" aria-label="Mediciones manuales">
     <header v-if="inRegister" class="register-toolbar">
-      <h3>Mediciones manuales <span v-if="context">{{ total }}</span></h3>
-      <button type="button" :disabled="busy" @click="annulling = null; load()"><RefreshCw :size="14" />Actualizar</button>
+      <h3>Mediciones manuales <span v-if="context && !listing">{{ total }}</span></h3>
+      <button type="button" :disabled="busy || listing" @click="annulling = null; load()"><RefreshCw :size="14" />Actualizar</button>
     </header>
     <component v-else :is="alertId ? 'h4' : 'h3'" class="panel-title">Mediciones manuales</component>
     <p v-if="inRegister">Lecturas tomadas en bodega, con su instrumento y evidencia de muestra.</p>
     <p v-else>Registra una observación de contraste con su método y evidencia. Se conserva separada de la curva automática y no cambia el estado de las alertas.</p>
-    <button v-if="!inRegister" type="button" class="panel-refresh" :disabled="busy" @click="annulling = null; load()">Actualizar mediciones</button>
-    <p v-if="busy" role="status">Procesando mediciones…</p>
+    <button v-if="!inRegister" type="button" class="panel-refresh" :disabled="busy || listing" @click="annulling = null; load()">Actualizar mediciones</button>
     <p v-if="message" role="status">{{ message }}</p>
     <p v-if="error" role="alert">{{ error }}</p>
     <p v-if="context && !context.puede_operar">Acceso de consulta para esta bodega.</p>
     <p v-if="context?.fin">Proceso cerrado: solo se admiten observaciones realizadas hasta {{ date(context.fin) }}.</p>
-    <details v-if="context?.puede_operar">
-      <summary><Plus v-if="inRegister" :size="15" aria-hidden="true" />Registrar medición manual</summary>
-      <form @submit.prevent="record">
+    <RegisterEntry v-if="context ? (context?.puede_operar) : inRegister && canCreate && !error" ref="editor" :modal="inRegister" title="Registrar medición manual" :busy="busy">
+      <LoadingSkeleton v-if="!context" />
+      <form v-else @submit.prevent="record">
         <p v-if="inRegister">La medición queda en este registro. La curva automática y el estado de las alertas se calculan por separado.</p>
-        <label>Variable<select v-model="form.variable" @change="form.metodo = definition.metodos[0]; form.valor = ''"><option v-for="(entry, key) in context.catalogo" :key="key" :value="key">{{ entry.nombre }}</option></select></label>
+        <label>Variable<select v-model="form.variable" @change="form.metodo = definition.metodos[0]; form.valor = ''"><option v-for="(entry, key) in variablesVisibles" :key="key" :value="key">{{ entry.nombre }}</option></select></label>
         <label>Valor ({{ definition?.unidad }})<input v-model="form.valor" type="number" step="any" :min="definition?.minimo" :max="definition?.maximo" required /></label>
         <label>Método<select v-model="form.metodo"><option v-for="method in definition?.metodos" :key="method" :value="method">{{ methods[method] }}</option></select></label>
         <label>Instrumento o referencia de equipo<input v-model.trim="form.instrumento" required minlength="3" maxlength="200" placeholder="Ej.: refractómetro REF-01" /></label>
@@ -125,7 +136,7 @@ function page(delta) { offset.value += delta; annulling.value = null; load() }
           </select>
         </label>
         <p>El vínculo documenta la evidencia; no declara ejecución, mejoría ni cierre de la intervención.</p>
-        <p v-if="linkingBusy" role="status">Consultando intervenciones…</p>
+        <LoadingSkeleton v-if="linkingBusy" />
         <p v-if="linkingError" role="alert">{{ linkingError }} Puedes reintentar o registrar sin vínculo.</p>
         <p v-if="!linkingBusy && !linkingError && !interventionTotal">No hay intervenciones compatibles con este proceso{{ alertId ? ' e incidente' : '' }}.</p>
         <div>
@@ -134,10 +145,12 @@ function page(delta) { offset.value += delta; annulling.value = null; load() }
           <button v-else-if="linkingError" type="button" :disabled="busy || linkingBusy" @click="loadInterventions()">Reintentar consulta</button>
         </div>
         <label>Evidencia y condiciones de la muestra<textarea v-model.trim="form.evidencia" required minlength="5" maxlength="2000" placeholder="Identificación de muestra, condiciones, comprobaciones o referencia al registro de laboratorio" /></label>
+        <p v-if="inRegister && error" role="alert">{{ error }}</p>
         <button :disabled="busy">Guardar medición</button>
       </form>
-    </details>
-    <p v-if="context && !total" class="empty-register">Sin mediciones manuales registradas{{ alertId ? ' para este incidente' : '' }}.</p>
+    </RegisterEntry>
+    <LoadingSkeleton v-if="listing" />
+    <p v-if="!listing && !error && context && !total" class="empty-register">Sin mediciones manuales registradas{{ alertId ? ' para este incidente' : '' }}.</p>
     <article v-for="row in rows" :key="row.id" :class="{ annulled: row.anulacion }">
       <header v-if="inRegister" class="reading-head">
         <h4>{{ context?.catalogo[row.variable]?.nombre || row.variable }} <small>#{{ row.id }}</small></h4>

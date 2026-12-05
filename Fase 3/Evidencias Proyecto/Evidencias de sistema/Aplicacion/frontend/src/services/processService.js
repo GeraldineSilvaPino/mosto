@@ -30,7 +30,6 @@ export const processService = {
    *   dias_estimados?: number,
    *   perfil_id?: number,
    *   cepa_id?: number,
-   *   densidad_inicial_sg?: number
    * }
    */
   iniciar(payload) {
@@ -53,7 +52,6 @@ export const processService = {
 
     if (payload.perfil_id) body.perfil_id = Number(payload.perfil_id)
     if (payload.cepa_id) body.cepa_id = Number(payload.cepa_id)
-    if (payload.densidad_inicial_sg) body.densidad_inicial_sg = Number(payload.densidad_inicial_sg)
 
     return apiClient.post('/api/procesos/iniciar', body).then((res) => res.data)
   },
@@ -62,7 +60,6 @@ export const processService = {
    * Finaliza una fermentación activa y libera la cuba
    * Payload opcional:
    * {
-   *   densidad_final_sg?: number,
    *   brix_final?: number,
    *   motivo?: string,
    *   observaciones?: string
@@ -70,10 +67,6 @@ export const processService = {
    */
   finalizar(procesoId, payload = {}) {
     const body = { estado: payload.estado || "finalizada" }
-
-    if (payload.densidad_final_sg !== undefined && payload.densidad_final_sg !== '' && payload.densidad_final_sg !== null) {
-      body.densidad_final_sg = Number(payload.densidad_final_sg)
-    }
 
     if (payload.brix_final !== undefined && payload.brix_final !== '' && payload.brix_final !== null) {
       body.brix_final = Number(payload.brix_final)
