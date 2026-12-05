@@ -174,6 +174,7 @@ async function save() {
       <header class="directory-head">
         <div>
           <h2 id="team-title">Equipo de bodega</h2>
+          <LoadingSkeleton v-if="loading && !warehouse" class="count-placeholder" layout="line" />
           <p v-if="warehouse">{{ activeCount }} {{ activeCount === 1 ? 'cuenta activa' : 'cuentas activas' }} · {{ team.length - activeCount }} suspendidas</p>
         </div>
         <div v-if="warehouses.length" class="scope">
@@ -182,6 +183,7 @@ async function save() {
             <option v-for="w in warehouses" :key="w.id" :value="w.id">{{ w.nombre }}</option>
           </select><ChevronDown :size="16" aria-hidden="true"/></span>
         </div>
+        <LoadingSkeleton v-else-if="loading" class="role-filter-placeholder" layout="control" />
       </header>
       <div class="toolbar">
         <button class="button" @click="open('warehouse-create')">Crear bodega</button>
@@ -209,7 +211,15 @@ async function save() {
         </div>
         <p v-else class="empty" role="status">{{ team.length ? 'Ninguna persona coincide con estos filtros.' : 'Todavía no hay personas asignadas a esta bodega.' }}</p>
       </template>
-      <LoadingSkeleton v-else-if="loading" />
+      <div v-else-if="loading" role="status" aria-label="Cargando equipo de bodega">
+        <div class="toolbar" aria-hidden="true">
+          <LoadingSkeleton class="search" layout="control" /><LoadingSkeleton class="role-filter-placeholder" layout="control" />
+        </div>
+        <div class="columns" aria-hidden="true"><span>Persona</span><span>Rol en esta bodega</span><span>Estado de cuenta</span></div>
+        <ul class="roster" aria-hidden="true"><li v-for="n in 4" :key="n">
+          <div class="member"><LoadingSkeleton class="identity" layout="text" /><LoadingSkeleton class="role" layout="line" /><LoadingSkeleton class="status-placeholder" layout="line" /></div>
+        </li></ul>
+      </div>
       <p v-else class="empty" role="status">Sin bodegas disponibles.</p>
     </section>
 
@@ -300,6 +310,9 @@ button:disabled { opacity:.55; cursor:default; }
 input[type=search] { width:100%; min-width:0; border:0; padding:7px 2px; background:transparent; font:400 .86rem var(--font-sans); color:var(--ink); }
 input::placeholder { color:var(--muted); }
 .text-action { color:var(--wine); font:600 .82rem/1.5 var(--font-sans); text-decoration:underline; text-underline-offset:3px; }
+.count-placeholder { width: 75%; margin-top: .5rem; }
+.role-filter-placeholder { width: 8rem; }
+.status-placeholder { width: 4rem; }
 .columns,.member { display:grid; align-items:center; grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) minmax(90px,.65fr) 16px; gap:12px; padding-inline:clamp(16px,2vw,28px); }
 .columns { background:#f1ebe3; color:var(--muted); font-size:.77rem; padding-block:8px; }
 .roster { list-style:none; }

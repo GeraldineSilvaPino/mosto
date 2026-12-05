@@ -189,7 +189,14 @@ async function save() {
       <ProfileHistory :key="historyKey" :profile-id="selected.id" :revision="selected.revision"/>
       <button v-if="puede('perfiles', selected.bodega_id)" class="text-button archive" :disabled="loading" @click="openForm('archive')">Desactivar este perfil</button>
     </template>
-    <LoadingSkeleton v-else-if="loading" />
+    <div v-else-if="loading" role="status" aria-label="Cargando perfil">
+      <div class="profile-line" aria-hidden="true"><div class="picker">Perfil activo<LoadingSkeleton layout="control" /></div></div>
+      <div class="dossier" aria-hidden="true">
+        <section class="limits"><h2>Límites vigentes</h2><div class="temperature"><LoadingSkeleton layout="metric" /></div><LoadingSkeleton layout="list" :rows="2" /></section>
+        <section class="tanks"><h2>Cubas con este perfil</h2><LoadingSkeleton /></section>
+      </div>
+      <LoadingSkeleton layout="list" :rows="2" aria-hidden="true" />
+    </div>
     <p v-else class="notice">{{ errors.perfiles ? 'Catálogo de perfiles no disponible.' : 'Todavía no hay perfiles activos.' }}</p>
     <dialog ref="dialog" aria-labelledby="form-title" @cancel.prevent="closeForm" @click.self="closeForm">
       <div class="dialog-content">

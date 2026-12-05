@@ -247,7 +247,7 @@ async function submit() {
           </button>
         </li>
       </ul>
-      <LoadingSkeleton v-else-if="!ready && !loadError" />
+      <LoadingSkeleton class="inventory-placeholder" layout="table" v-else-if="!ready && !loadError" />
       <p v-else class="notice">{{ !ready ? 'Inventario no disponible.' : filtersActive ? 'Sin equipos para estos filtros.' : 'Todavía no hay dispositivos registrados.' }}</p>
     </section>
 
@@ -288,7 +288,7 @@ async function submit() {
         <form v-else-if="mode" class="editor" @submit.prevent="submit">
           <template v-if="mode === 'pair'">
             <label>Dirección MAC<input v-model.trim="draft.mac" required placeholder="24:6F:28:00:00:01" pattern="([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}" :disabled="saving"/></label>
-            <label>Modelo<LoadingSkeleton v-if="cargandoModelos" /><select v-else v-model="draft.modelId" required :disabled="saving || cargandoModelos"><option disabled value="">Seleccionar modelo</option><option v-for="m in modelos" :key="m.id" :value="m.id">{{ [m.marca, m.modelo, m.version].filter(Boolean).join(' · ') }}</option></select></label>
+            <label>Modelo<LoadingSkeleton layout="control" v-if="cargandoModelos" /><select v-else v-model="draft.modelId" required :disabled="saving || cargandoModelos"><option disabled value="">Seleccionar modelo</option><option v-for="m in modelos" :key="m.id" :value="m.id">{{ [m.marca, m.modelo, m.version].filter(Boolean).join(' · ') }}</option></select></label>
             <label>Sensor<select v-model="draft.sensorType" :disabled="saving"><option v-for="(label,key) in sensorNames" :key="key" :value="key">{{ label }} · {{ key }}</option></select></label>
             <label v-if="draft.estado === 'activo'">Cuba<select v-model="draft.cubaId" :disabled="saving"><option value="">Sin asignar</option><option v-for="c in destinos" :key="c.id" :value="c.id">{{ c.nombre || c.codigo_cuba }}</option></select></label>
           </template>
@@ -379,6 +379,7 @@ small { display:block; margin-top:2px; font-size:.75rem; color:var(--muted); }
 .select svg { pointer-events:none; position:absolute; right:2px; top:50%; transform:translateY(-50%); color:var(--wine); }
 .link,.detail-location a { color:var(--wine); font-weight:600; font-size:.8rem; text-decoration:underline; text-underline-offset:3px; }
 .inventory-list li { border-top:1px solid var(--rule); }
+.inventory-placeholder { padding-inline: 21px; }
 .inventory-row { padding:12px 21px; gap:14px; grid-template-columns:minmax(130px,1.2fr) minmax(105px,1fr) minmax(110px,.7fr) 16px; }
 .inventory-row:hover { background:#f7f2eb; }
 .inventory-row:focus-visible { outline-offset:-3px; }
@@ -418,6 +419,7 @@ dd { margin:4px 0 0; font-size:.89rem; overflow-wrap:anywhere; }
   .head { gap:12px; }
   .inventory-head,.filters { padding-inline:14px; }
   .inventory-head { gap:5px; }
+  .inventory-placeholder { padding-inline: 14px; }
   .inventory-row { grid-template-columns:minmax(0,1fr) minmax(0,.8fr) 14px; gap:4px 8px; padding:12px 14px; }
   .identity { grid-column:1; }
   .tank { grid-column:1; grid-row:2; color:var(--muted); }

@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import TankSilhouette from './TankSilhouette.vue'
 import { ChevronLeft, ChevronRight } from 'lucide-vue-next'
 
-const props = defineProps({ cubas: { type: Array, required: true } })
+const props = defineProps({ cubas: { type: Array, required: true }, loading: Boolean })
 const page = ref(0)
 const pageSize = 4
 const pageCount = computed(() => Math.ceil(props.cubas.length / pageSize))
@@ -21,7 +21,14 @@ watch(() => props.cubas.map(c => c.id).join(','), () => { page.value = 0 })
         <button type="button" aria-label="Cubas siguientes" :disabled="page + 1 >= pageCount" @click="page++"><ChevronRight :size="16" /></button>
       </div>
     </header>
-    <div class="vessels">
+    <div v-if="loading" class="vessels" aria-hidden="true">
+      <div v-for="n in pageSize" :key="n" class="vessel">
+        <LoadingSkeleton class="vessel-label" layout="line" />
+        <TankSilhouette :id="'loading-atlas-' + n" />
+        <LoadingSkeleton class="vessel-label" layout="text" />
+      </div>
+    </div>
+    <div v-else class="vessels">
       <RouterLink v-for="c in visible" :key="c.id" :to="{name: 'CubaDetailParam', params: { id: c.id }}" class="vessel"
         :aria-label="[c.codigo, c.estadoLabel, c.temperaturaTexto, c.llenado == null ? 'Nivel sin datos' : c.llenado + '% de capacidad'].join(', ')"
         :title="[c.codigo, c.estadoLabel, c.volumen != null && c.capacidad > 0 ? c.volumen.toLocaleString('es-CL') + ' de ' + c.capacidad.toLocaleString('es-CL') + ' L' : 'Nivel sin datos'].join(' · ')">
@@ -48,6 +55,7 @@ h2 { font: 400 1.95rem/1.1 var(--atlas-display); }
 .pager button:disabled { opacity: .35; cursor: default; }
 .vessels { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 21px 0 17px; }
 .vessel { min-width: 0; display: flex; flex-direction: column; align-items: center; padding: 4px 5px; border-radius: 5px; }
+.vessel-label { width: 65%; }
 .vessel:hover { background-color: #49303e; }
 .atlas :focus-visible { outline: 2px solid #ffd0a6; outline-offset: 1px; }
 .vessel-head { gap: 6px; font-size: .76rem; font-weight: 650; overflow-wrap: anywhere; }

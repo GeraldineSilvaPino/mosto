@@ -70,7 +70,9 @@ function salir() { authService.cerrarSesion(); router.replace('/login') }
     </div>
     <p v-if="aviso" role="status">{{ aviso }}</p>
     <p v-if="error" role="alert">{{ error }} <button @click="cargar">Reintentar</button></p>
-    <LoadingSkeleton v-else-if="cargando" />
+    <ul v-else-if="cargando" aria-label="Cargando empresas">
+      <li v-for="n in 3" :key="n"><LoadingSkeleton class="client-name-placeholder" layout="text" /><LoadingSkeleton class="client-action-placeholder" layout="line" /><LoadingSkeleton class="client-action-placeholder" layout="control" /></li>
+    </ul>
     <p v-else-if="!clientes.length">Aún no hay empresas registradas.</p>
     <ul v-else>
       <li v-for="c in clientes" :key="c.id">
@@ -99,6 +101,8 @@ function salir() { authService.cerrarSesion(); router.replace('/login') }
 </template>
 
 <style scoped>
+.client-name-placeholder { width: min(55%, 22rem); }
+.clientes li .client-action-placeholder { flex: 0 1 5rem; }
 .clientes h1 { font: 400 clamp(2.5rem,4vw,3.25rem)/1.08 'Instrument Serif',Georgia,serif; }
 .acciones { display: flex; flex-wrap: wrap; gap: .65rem; margin-bottom: 1.5rem; }
 .clientes ul { background: #fffdf9; border: 1px solid #dbd2cc; border-radius: 12px; padding-inline: 1rem; }

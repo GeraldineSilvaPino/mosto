@@ -120,7 +120,7 @@ function page(delta) { offset.value += delta; annulling.value = null; load() }
     <p v-if="context && !context.puede_operar">Acceso de consulta para esta bodega.</p>
     <p v-if="context?.fin">Proceso cerrado: solo se admiten observaciones realizadas hasta {{ date(context.fin) }}.</p>
     <RegisterEntry v-if="context ? (context?.puede_operar) : inRegister && canCreate && !error" ref="editor" :modal="inRegister" title="Registrar medición manual" :busy="busy">
-      <LoadingSkeleton v-if="!context" />
+      <LoadingSkeleton layout="form" v-if="!context" />
       <form v-else @submit.prevent="record">
         <p v-if="inRegister">La medición queda en este registro. La curva automática y el estado de las alertas se calculan por separado.</p>
         <label>Variable<select v-model="form.variable" @change="form.metodo = definition.metodos[0]; form.valor = ''"><option v-for="(entry, key) in variablesVisibles" :key="key" :value="key">{{ entry.nombre }}</option></select></label>
@@ -136,7 +136,7 @@ function page(delta) { offset.value += delta; annulling.value = null; load() }
           </select>
         </label>
         <p>El vínculo documenta la evidencia; no declara ejecución, mejoría ni cierre de la intervención.</p>
-        <LoadingSkeleton v-if="linkingBusy" />
+        <LoadingSkeleton layout="control" v-if="linkingBusy" />
         <p v-if="linkingError" role="alert">{{ linkingError }} Puedes reintentar o registrar sin vínculo.</p>
         <p v-if="!linkingBusy && !linkingError && !interventionTotal">No hay intervenciones compatibles con este proceso{{ alertId ? ' e incidente' : '' }}.</p>
         <div>
@@ -149,7 +149,7 @@ function page(delta) { offset.value += delta; annulling.value = null; load() }
         <button :disabled="busy">Guardar medición</button>
       </form>
     </RegisterEntry>
-    <LoadingSkeleton v-if="listing" />
+    <LoadingSkeleton v-if="listing && !rows.length" />
     <p v-if="!listing && !error && context && !total" class="empty-register">Sin mediciones manuales registradas{{ alertId ? ' para este incidente' : '' }}.</p>
     <article v-for="row in rows" :key="row.id" :class="{ annulled: row.anulacion }">
       <header v-if="inRegister" class="reading-head">

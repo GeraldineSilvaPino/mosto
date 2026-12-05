@@ -107,7 +107,7 @@ function page(delta) { offset.value += delta; selected.value = null; load() }
     <p v-if="context && !context.puede_operar">Acceso de consulta para esta bodega.</p>
     <p v-if="context && !context.proceso_activo">Proceso finalizado: puedes completar el seguimiento o cancelar propuestas pendientes.</p>
     <RegisterEntry v-if="context ? (context?.puede_operar && context.proceso_activo) : inRegister && canCreate && !error" ref="editor" :modal="inRegister" title="Proponer una intervención" :busy="busy">
-      <LoadingSkeleton v-if="!context" />
+      <LoadingSkeleton layout="form" v-if="!context" />
       <form v-else @submit.prevent="propose">
         <label>Tipo de acción<select v-model="proposal.tipo"><option v-for="(label, key) in actions" :key="key" :value="key">{{ label }}</option></select></label>
         <label>Responsable<select v-model="proposal.responsable_id" required><option v-for="user in context.responsables" :key="user.id" :value="user.id">{{ user.nombre }}</option></select></label>
@@ -117,7 +117,7 @@ function page(delta) { offset.value += delta; selected.value = null; load() }
         <button :disabled="busy">Guardar propuesta</button>
       </form>
     </RegisterEntry>
-    <LoadingSkeleton v-if="listing" />
+    <LoadingSkeleton v-if="listing && !rows.length" />
     <p v-if="!listing && !error && context && !total" class="empty-register">Sin intervenciones registradas.</p>
     <article v-for="row in rows" :key="row.id">
       <header v-if="inRegister" class="reading-head">

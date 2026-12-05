@@ -94,10 +94,13 @@ onBeforeUnmount(() => { generation++; controller?.abort(); listController?.abort
       <span>{{ offset + 1 }}–{{ Math.min(total, offset + limit) }} de {{ total }} procesos</span>
       <button :disabled="offset + limit >= total" @click="offset += limit">Siguiente</button>
     </div>
-    <div v-if="!listError && processes.length" class="lista-procesos" tabindex="0" aria-label="Fermentaciones por bodega">
-      <table><caption>Fermentaciones · {{ total }}</caption>
+    <div v-if="!listError && (processes.length || listBusy)" :aria-busy="listBusy" class="lista-procesos" tabindex="0" aria-label="Fermentaciones por bodega">
+      <table><caption>Fermentaciones<span v-if="processes.length"> · {{ total }}</span></caption>
         <thead><tr><th>Cuba y lote</th><th>Variedad</th><th>Perfil</th><th>Volumen</th><th>Inicio</th><th>Cierre</th><th>Estado</th></tr></thead>
-        <tbody><tr v-for="lote in processes" :key="lote.id">
+        <tbody v-if="listBusy && !processes.length" aria-label="Cargando fermentaciones">
+          <tr v-for="row in 3" :key="row"><td v-for="col in 7" :key="col"><LoadingSkeleton layout="line" aria-hidden="true" /></td></tr>
+        </tbody>
+        <tbody v-else><tr v-for="lote in processes" :key="lote.id">
           <th scope="row"><RouterLink :to="{ name: 'ProcessHistory', params: { id: lote.id }, query: route.query }" :aria-current="String(lote.id) === selected ? 'page' : undefined">{{ lote.codigo_cuba }} · #{{ lote.id }}</RouterLink></th>
           <td>{{ lote.cepa_nombre || 'Sin registro' }}</td><td>{{ lote.perfil_nombre || 'Sin registro' }}</td>
           <td>{{ lote.volumen_litros != null ? lote.volumen_litros + ' L' : 'Sin registro' }}</td><td>{{ date(lote.fecha_inicio) }}</td>
@@ -106,10 +109,9 @@ onBeforeUnmount(() => { generation++; controller?.abort(); listController?.abort
         </tr></tbody>
       </table>
     </div>
-    <LoadingSkeleton v-if="listBusy" />
     <p v-else-if="!listError && !processes.length">No hay fermentaciones que coincidan con los filtros.</p>
     <p v-if="listError" role="alert">{{ listError }}</p>
-    <LoadingSkeleton v-if="busy" />
+    <section v-if="busy" class="summary"><LoadingSkeleton layout="metric" /><LoadingSkeleton layout="text" /></section>
     <p v-if="error" role="alert">{{ error }}</p>
     <p v-if="!selected">Selecciona un proceso para consultar su evidencia.</p>
     <template v-if="process">

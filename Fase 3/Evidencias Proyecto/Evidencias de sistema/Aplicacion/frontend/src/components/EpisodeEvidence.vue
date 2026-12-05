@@ -74,7 +74,7 @@ watch(() => [props.alert?.id, props.revision, props.alert?.estado, interventions
         Sin observación reciente: el estado registrado no acredita la condición actual.
       </p>
     </template>
-    <LoadingSkeleton v-if="loading" />
+    <LoadingSkeleton v-if="loading && !events.length" />
     <p v-if="error" role="alert">{{ error }}</p>
     <ol v-if="events.length">
       <li v-for="event in events" :key="event.id">

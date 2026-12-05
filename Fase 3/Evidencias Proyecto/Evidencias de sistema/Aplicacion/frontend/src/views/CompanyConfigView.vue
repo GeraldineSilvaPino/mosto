@@ -124,7 +124,17 @@ onMounted(load)
         <Pencil :size="15" /> Editar ficha
       </button>
     </header>
-    <LoadingSkeleton v-if="loading" />
+    <div v-if="loading" role="status" aria-label="Cargando ficha de empresa">
+      <div class="identity" aria-hidden="true">
+        <div class="identity-name"><Grape :size="39" /><LoadingSkeleton class="name-placeholder" layout="metric" /></div>
+        <div class="contact"><h2>Contacto de la bodega</h2><LoadingSkeleton layout="text" /></div>
+      </div>
+      <div class="details" aria-hidden="true">
+        <div class="records"><section><header class="section-head"><h2>Datos fiscales</h2></header><LoadingSkeleton /></section>
+          <section><header class="section-head"><h2>Preferencias de aviso</h2></header><LoadingSkeleton /></section></div>
+        <section class="plan"><h2>Plan y capacidad</h2><LoadingSkeleton layout="metric" /><LoadingSkeleton :rows="2" /></section>
+      </div>
+    </div>
     <div v-else-if="loadError" class="load-error">
       <p role="alert">{{ loadError }}</p><button class="btn" @click="load">Reintentar</button>
     </div>
@@ -244,6 +254,7 @@ button:disabled { opacity: .55; cursor: default; }
 .identity-name { background: #32232d; color: #fff5eb; display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-start; }
 .brand-mark { color: #dab9c3; margin-bottom: 17px; }
 .brand-logo { display: block; max-width: 130px; height: 50px; object-fit: contain; padding: 3px; border-radius: 5px; background: var(--paper); margin-bottom: 12px; }
+.name-placeholder { width: 80%; }
 .identity-name h2 { font-size: clamp(2.2rem, 3.55vw, 3.5rem); text-wrap: balance; }
 .identity-name p { font-size: .91rem; color: #e4ced6; margin-top: 10px; }
 .contact { background: #eee7dd; display: grid; align-content: center; gap: 16px; }

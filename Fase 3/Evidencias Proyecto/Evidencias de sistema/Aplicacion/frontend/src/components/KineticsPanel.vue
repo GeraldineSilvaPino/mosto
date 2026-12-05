@@ -61,7 +61,7 @@ onBeforeUnmount(() => { disposed = true; sequence++; controller?.abort(); clearT
       <button type="button" @click="refresh" :disabled="loading">{{ loading ? 'Actualizando…' : 'Actualizar' }}</button>
     </header>
     <p v-if="error" role="alert">{{ error }}</p>
-    <LoadingSkeleton v-else-if="!data" />
+    <div v-else-if="!data" class="metrics"><LoadingSkeleton v-for="n in 3" :key="n" layout="metric" /></div>
     <dl v-else-if="metrics.length" class="metrics">
       <div v-for="metric in metrics" :key="metric.key"><dt>{{ metric.label }}</dt><dd>{{ metric.value }} <small>{{ metric.unit }}</small></dd></div>
     </dl>

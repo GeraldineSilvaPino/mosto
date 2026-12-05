@@ -221,7 +221,9 @@ async function saveEntry() {
           </li>
         </ul>
         <label v-if="days.length" class="mobile-days select-wrap"><select aria-label="Elegir jornada" :value="currentDay.key" @change="chosenDay = $event.target.value"><option v-for="day in days" :key="day.key" :value="day.key">{{ shortDate.format(day.date) }} ({{ day.items.length }})</option></select><ChevronDown :size="15"/></label>
-        <LoadingSkeleton v-else-if="loading" />
+        <template v-else-if="loading">
+          <LoadingSkeleton class="day-list" /><LoadingSkeleton class="mobile-days day-select-placeholder" layout="control" />
+        </template>
         <p v-else class="index-empty">{{ loadError ? 'Índice no disponible' : hasFilters ? 'Sin coincidencias' : 'Sin jornadas registradas' }}</p>
       </aside>
 
@@ -233,7 +235,10 @@ async function saveEntry() {
           <span class="select-wrap"><select v-model="typeFilter" aria-label="Filtrar por tipo de entrada"><option value="">Todos los tipos</option><option v-for="[key, count] in typeCounts" :key="key" :value="key">{{ typeLabel(key) }} ({{ count }})</option></select><ChevronDown :size="15"/></span>
         </div>
         <p v-if="loadError" class="notice" role="alert">{{ loadError }} <button type="button" class="text-action" @click="loadEntries">Reintentar</button></p>
-        <LoadingSkeleton v-if="loading" />
+        <div v-if="loading" role="status" aria-label="Cargando jornada">
+          <div class="date-head" aria-hidden="true"><LoadingSkeleton class="day-select-placeholder" layout="metric" /></div>
+          <ol class="records" aria-hidden="true"><li v-for="n in 3" :key="n"><LoadingSkeleton layout="line" /><LoadingSkeleton layout="text" /></li></ol>
+        </div>
         <template v-else-if="currentDay || (!loadError && !hasFilters)">
           <header class="date-head">
             <time class="date-number" :datetime="currentDay?.key || dayKey(today)">{{ (currentDay?.date || today).getDate() }}</time>
@@ -321,6 +326,7 @@ button:disabled { opacity: .6; cursor: default; }
   color: var(--wine); border: 0; border-bottom: 1px solid #bfa5af; background: transparent; border-radius: 0;
 }
 .tools .select-wrap { max-width: 100%; color: var(--wine); }
+.day-select-placeholder { width: 10rem; }
 .mobile-days { display: none; }
 .date-head { gap: 17px; padding: 23px 0 19px; border-bottom: 1px solid var(--rule); }
 .date-number { font-size: clamp(3.8rem, 6vw, 5.2rem); line-height: .96; color: var(--wine); }

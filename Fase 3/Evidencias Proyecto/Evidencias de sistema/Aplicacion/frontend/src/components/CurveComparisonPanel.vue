@@ -136,14 +136,14 @@ onBeforeUnmount(() => { generation++; controller?.abort(); destroy() })
     <form @submit.prevent="load">
       <label>Variable de comparación<select v-model="variable" :disabled="busy"><option v-for="(name, key) in variables" :key="key" :value="key">{{ name }}</option></select></label>
       <label>Proceso de referencia<select v-model="reference" :disabled="busy"><option value="">Solo este proceso</option><option v-for="p in candidates" :key="p.id" :value="p.id">{{ p.codigo_cuba }} · proceso {{ p.id }} · {{ p.estado }}</option></select></label>
-      <LoadingSkeleton v-if="loadingReferences" />
+      <LoadingSkeleton layout="line" v-if="loadingReferences" />
       <button v-if="moreReferences" type="button" :disabled="loadingReferences" @click="referencias()">Cargar más referencias</button>
       <label>Ventana<select v-model="hours" :disabled="busy"><option :value="24">24 horas</option><option :value="48">48 horas</option><option :value="168">7 días</option></select></label>
       <label>Ver datos hasta (hora local)<input v-model="cutoff" type="datetime-local" :max="maxCutoff" :disabled="busy" /><small>Vacío: hasta ahora</small></label>
       <button :disabled="busy">{{ busy ? 'Consultando…' : 'Aplicar filtros' }}</button>
       <button v-if="cutoff" type="button" :disabled="busy" @click="cutoff = ''; load()">Volver a ahora</button>
     </form>
-    <LoadingSkeleton v-if="busy" />
+    <div v-if="busy" class="plot"><LoadingSkeleton layout="chart" /></div>
     <p v-if="error" role="alert">{{ error }}</p>
     <template v-if="data">
       <button type="button" :disabled="busy" @click="exportEvidence">Exportar evidencia consultada (JSON)</button>

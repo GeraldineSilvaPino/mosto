@@ -1174,7 +1174,32 @@ onBeforeUnmount(() => {
 
 <template>
   <!-- Estado de Carga Inicial -->
-  <LoadingSkeleton layout="cards" v-if="loading && !cuba" />
+  <div v-if="loading && !cuba" class="view-container cuba-detail-view detail-loading" role="status" aria-label="Cargando detalle de cuba">
+    <header class="detail-header" aria-hidden="true">
+      <div class="header-left"><span class="back-link">Volver al atlas</span><LoadingSkeleton class="detail-selector-loading" layout="control" /><LoadingSkeleton layout="metric" /></div>
+      <div class="header-right"><LoadingSkeleton class="detail-selector-loading" layout="control" /><LoadingSkeleton layout="line" /></div>
+    </header>
+    <section class="telemetry-spread" aria-hidden="true">
+      <figure class="vessel-profile">
+        <TankSilhouette id="loading-detail" />
+        <figcaption><h2>Ocupación de la cuba</h2><LoadingSkeleton layout="value" /></figcaption>
+      </figure>
+      <div class="readings">
+        <h2>Lecturas del mosto</h2>
+        <div class="metrics-grid">
+          <div v-for="label in ['Temperatura del Mosto', 'Brix aparente', 'Acidez del mosto']" :key="label" class="metric-card">
+            <h3 class="metric-title">{{ label }}</h3><LoadingSkeleton layout="value" />
+            <div class="metric-details"><LoadingSkeleton layout="text" /></div>
+          </div>
+        </div>
+      </div>
+    </section>
+    <div class="detail-index" aria-hidden="true"><span>Curvas de fermentación</span><span>Lecturas y alertas</span></div>
+    <section class="chart-section" aria-hidden="true">
+      <div class="chart-header"><div><h2 class="chart-main-title">Evolución de la cuba</h2><p class="chart-main-subtitle">Hora local</p></div><LoadingSkeleton class="detail-selector-loading" layout="control" /></div>
+      <div class="chart-wrapper"><LoadingSkeleton layout="chart" /></div>
+    </section>
+  </div>
 
   <!-- Estado de Error Inicial -->
   <div v-else-if="error && !cuba" class="view-error-state">
@@ -1491,7 +1516,7 @@ onBeforeUnmount(() => {
       <div class="chart-wrapper">
         <!-- Indicador de carga al cambiar rango -->
         <div v-if="chartLoading" class="chart-loading-overlay">
-          <LoadingSkeleton />
+          <LoadingSkeleton class="chart-placeholder" layout="chart" />
         </div>
 
         <!-- Estado vacío sin romper Chart.js (Criterio 5) -->
@@ -1697,7 +1722,7 @@ onBeforeUnmount(() => {
               </div>
 
               <label class="form-group">Perfil de fermentación
-                <LoadingSkeleton v-if="!perfilesInicio.length && !startFormError" />
+                <LoadingSkeleton layout="control" v-if="!perfilesInicio.length && !startFormError" />
                 <select v-else v-model="startForm.perfil_id" class="form-input" required>
                   <option disabled :value="undefined">Selecciona un perfil activo</option>
                   <option v-for="perfil in perfilesInicio" :key="perfil.id" :value="perfil.id">{{ perfil.nomb_perfil }} · {{ perfil.cepa_nombre }}</option>
@@ -3290,7 +3315,14 @@ onBeforeUnmount(() => {
 .metric-subtext, .trend-tag { font-size: .75rem; }
 .card-flash { animation: none; }
 .detail-index { display: flex; gap: 8px 24px; flex-wrap: wrap; border-bottom: 1px solid #dcd4ca; }
-.detail-index a { color: #763c51; font-weight: 650; font-size: .83rem; padding: 7px 0 10px; }
+.chart-placeholder { width: 100%; }
+.detail-loading .header-left, .detail-loading .header-right { width: min(100%, 16rem); }
+.detail-selector-loading { width: min(14rem, 100%); }
+.detail-loading .header-right .sk-line { width: 6rem; }
+.detail-loading .metric-card .sk-value { width: 5rem; }
+.detail-loading .metric-details { margin-top: 10px; }
+.detail-loading .metric-details .sk-text { width: min(100%, 12rem); }
+.detail-index span, .detail-index a { color: #763c51; font-weight: 650; font-size: .83rem; padding: 7px 0 10px; }
 .detail-index a:hover { text-decoration: underline; }
 .chart-section, .events-section { border-radius: 12px; box-shadow: none; }
 .chart-section, .events-section, .ml-summary { scroll-margin-top: 14px; }

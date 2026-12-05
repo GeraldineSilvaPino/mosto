@@ -23,7 +23,7 @@ const origins = { creacion: 'Creación', edicion: 'Edición', archivo: 'Archivad
   <section class="profile-history" aria-label="Historial del perfil">
     <h2>Historial de versiones</h2>
     <p>Los procesos que fijaron sus parámetros al inicio conservan la versión con la que comenzaron.</p>
-    <LoadingSkeleton v-if="loading" />
+    <LoadingSkeleton v-if="loading && !rows.length" />
     <p v-if="error" role="alert">{{ error }}</p>
     <p v-if="!loading && !error && !rows.length">Aún no hay versiones registradas en el historial de este perfil.</p>
     <details v-for="row in rows" :key="row.revision">

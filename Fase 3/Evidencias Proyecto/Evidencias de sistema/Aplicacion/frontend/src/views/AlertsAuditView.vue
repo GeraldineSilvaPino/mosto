@@ -628,15 +628,16 @@ function exportarSeleccion() {
     <section class="balance" aria-labelledby="balance-title">
       <div class="balance-lead">
         <h2 id="balance-title">Balance de resolución</h2>
-        <LoadingSkeleton v-if="isLoading && metricas.total_alertas == null" />
+        <LoadingSkeleton layout="value" v-if="isLoading && metricas.total_alertas == null" />
         <strong v-else>{{ displayMetric(metricas.tasa_resolucion_pct) }}<small v-if="metricas.tasa_resolucion_pct != null"> %</small></strong>
         <div class="ratio-track" aria-hidden="true"><i :style="{width: (metricas.tasa_resolucion_pct ?? 0) + '%'}"></i></div>
         <p v-if="metricas.total_alertas != null">{{ metricas.total_resueltas }} de {{ metricas.total_alertas }} incidencias resueltas</p>
+        <LoadingSkeleton v-else-if="isLoading" class="resolution-summary-placeholder" layout="line" aria-hidden="true" />
       </div>
       <div class="balance-body">
         <label class="scope"><span>Bodega</span><span class="scope-picker"><select v-model="filterBodega" aria-label="Bodega"><option value="all">Todas las bodegas</option><option v-for="b in bodegas" :key="b.id" :value="b.id">{{ b.nombre }}</option></select><ChevronDown :size="15" aria-hidden="true"/></span></label>
         <label class="scope"><span>Historial de</span><span class="scope-picker"><select v-model="filterCuba" aria-label="Cuba"><option value="all">Todas las cubas</option><option v-for="c in cubasAvailable" :key="c.id" :value="c.id">{{ c.code }}</option></select><ChevronDown :size="15" aria-hidden="true"/></span></label>
-        <LoadingSkeleton v-if="isLoading && metricas.total_alertas == null" />
+        <dl v-if="isLoading && metricas.total_alertas == null" aria-label="Cargando indicadores"><div v-for="label in ['Alertas activas', 'Críticas activas', 'Tiempo medio de resolución']" :key="label"><dt>{{ label }}</dt><dd><LoadingSkeleton layout="value" /></dd></div></dl>
         <dl v-else><div><dt>Alertas activas</dt><dd>{{ displayMetric(metricas.alertas_activas) }}</dd></div><div><dt>Críticas activas</dt><dd>{{ displayMetric(metricas.alertas_criticas) }}</dd></div><div><dt>Tiempo medio de resolución</dt><dd>{{ displayMetric(metricas.mttr_promedio_minutos) }} <small v-if="metricas.mttr_promedio_minutos != null">min</small></dd></div></dl>
       </div>
     </section>
@@ -662,7 +663,13 @@ function exportarSeleccion() {
         </div>
         <button v-if="hasFilters" class="reset" @click="resetFilters">Limpiar filtros</button>
       </div>
-      <LoadingSkeleton v-if="isLoading && !hasLoadedLogs" />
+      <section v-if="isLoading && !hasLoadedLogs" class="ledger-day" role="status" aria-label="Cargando historial">
+        <h3 aria-hidden="true"><Calendar :size="15" /><LoadingSkeleton class="day-placeholder" layout="line" /></h3>
+        <div v-for="n in 3" :key="n" class="journal-entry" aria-hidden="true">
+          <LoadingSkeleton class="entry-time" layout="text" /><LoadingSkeleton class="entry-main" layout="text" />
+          <LoadingSkeleton class="severity-placeholder" layout="line" /><LoadingSkeleton class="entry-resolution resolution-placeholder" layout="line" />
+        </div>
+      </section>
       <p v-else-if="!filteredLogs.length" class="ledger-empty">{{ loadError && !hasLoadedLogs ? 'Historial no disponible' : showingPending && !pendingCount ? 'No quedan incidencias por atender.' : hasFilters ? 'Sin incidencias para esta búsqueda' : 'Todavía no hay incidencias registradas.' }}</p>
       <section v-for="day in journalDays" :key="day.key" class="ledger-day">
         <h3><Calendar :size="15"/>{{ day.label }}</h3>
@@ -1396,11 +1403,14 @@ function exportarSeleccion() {
   --wine-100: #f0e1e5;
   gap: 18px; max-width: 1540px; margin-inline: auto; color: var(--ink);
 }
-.audit-head,.head-actions,.ledger-head,.journal-filters,.journal-search,.scope,.action,.ledger-day h3 { display:flex; align-items:center; }
+.severity-placeholder, .resolution-placeholder { width: min(4rem, 100%); }
+.day-placeholder { width: 8rem; }
+.audit-head, .head-actions, .ledger-head, .journal-filters, .journal-search,
+.scope, .action, .ledger-day h3 { display:flex; align-items:center; }
 .audit-head,.ledger-head { justify-content:space-between; gap:12px; flex-wrap:wrap; }
 .audit-head h1,.balance h2,.ledger-head h2,.modal-title { font:400 3.2rem/1.12 var(--display); letter-spacing:-.025em; }
 .audit-head p,.ledger-head > span { font-size:.82rem; color:var(--muted); margin-top:4px; }
-.head-actions { gap:8px; }
+.head-actions { gap:8px; flex-wrap:wrap; }
 .action,.journal-filters select,.journal-search { min-height:38px; border:1px solid var(--line); border-radius:7px; background:var(--paper); color:var(--ink); font-size:.8rem; }
 .action { gap:7px; padding:8px 13px; font-weight:600; }
 .action.primary,.btn-resolve { background:var(--wine); color:white; border-color:var(--wine); }
@@ -1409,9 +1419,11 @@ function exportarSeleccion() {
 .balance { display:grid; grid-template-columns:minmax(210px,.85fr) minmax(0,1.8fr); background:#efe8de; border-radius:14px; overflow:hidden; }
 .balance-lead { padding:20px 24px; background:#32232d; color:#fff6ef; }
 .balance h2,.ledger-head h2,.modal-title { font-size:1.9rem; }
+.balance-lead > .sk-value { margin-block: 8px; }
 .balance-lead strong { display:block; margin:8px 0; font:400 2.8rem/1.05 var(--display); }
 .balance-lead small,.balance-body dd small { font:500 .95rem var(--font-sans); }
 .balance-lead p { color:#e5cdd4; font-size:.78rem; margin-top:7px; }
+.resolution-summary-placeholder { grid-column: 1 / -1; width: min(10rem, 100%); margin-top: 7px; min-height: 1.2rem; display: grid; align-items: center; }
 .ratio-track { height:5px; background:#644652; overflow:hidden; border-radius:3px; }
 .ratio-track i { display:block; height:100%; background:#e9aaa7; }
 .balance-body { padding:18px 24px; align-self:center; }
@@ -1509,6 +1521,7 @@ function exportarSeleccion() {
   .filter-toggle { display:inline-flex; }
   .balance-lead { display:grid; grid-template-columns:1fr auto; align-items:center; gap:4px 10px; }
   .balance-lead strong { margin:0; }
+  .balance-lead > .sk-value { width: 4rem; margin: 0 0 4px; }
   .balance-lead p,.ratio-track { grid-column:1/-1; }
   .balance-lead h2 { font-size:1.5rem; }
   .balance-body { padding:12px 16px; }

@@ -170,7 +170,29 @@ onBeforeUnmount(() => clearInterval(pollInterval))
     </div>
 
     <div v-if="error" class="feedback" role="alert"><TriangleAlert :size="19"/><div><strong>Sin conexión con la telemetría</strong><p>{{ lastSync ? 'Mostrando los datos recibidos a las ' + hora.format(lastSync) + '.' : 'Todavía no hay una lectura disponible.' }}</p></div><button @click="sincronizar" :disabled="busy">Reintentar</button></div>
-    <LoadingSkeleton layout="cards" v-if="!lastSync && !error" />
+    <div v-if="!lastSync && !error" role="status" aria-label="Cargando monitor de bodega">
+      <div v-if="activeTab === 'overview'" class="overview" aria-hidden="true">
+        <div class="priority-row">
+          <section class="risk-panel">
+            <h2>Cubas fuera del rango térmico</h2>
+            <LoadingSkeleton /><div class="panel-foot">Ver estado térmico</div>
+          </section>
+          <TankAtlas :cubas="[]" loading />
+        </div>
+        <div class="metrics"><div v-for="n in 4" :key="n"><LoadingSkeleton layout="metric" /></div></div>
+        <section class="register">
+          <div class="section-head"><h2>Registro de cubas</h2></div>
+          <LoadingSkeleton layout="table" :columns="5" />
+        </section>
+      </div>
+      <section v-else class="register" aria-hidden="true">
+        <div class="section-head"><h2>{{ tabs.find(tab => tab.id === activeTab)?.label }}</h2></div>
+        <div v-if="activeTab === 'grid'" class="sheets">
+          <div v-for="n in 4" :key="n" class="sheet"><LoadingSkeleton layout="metric" /><LoadingSkeleton layout="text" /></div>
+        </div>
+        <LoadingSkeleton v-else layout="table" :columns="activeTab === 'health' ? 4 : 3" />
+      </section>
+    </div>
     <template v-if="lastSync">
       <section v-if="!seleccion.length" class="empty">
         <Cylinder :size="23"/><h2>{{ filtrosActivos ? 'Sin cubas para esta selección' : 'Todavía no hay cubas registradas' }}</h2>
