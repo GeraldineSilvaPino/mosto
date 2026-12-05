@@ -116,19 +116,18 @@ def _mapear_dispositivo_out(d, asignacion_activa, ultimo_estado_nodo, ultima_lec
     if "FLOTADOR" in tipo_str or "MPU" in tipo_str or "TILT" in tipo_str or "INCLINOMETRO" in tipo_str:
         sensor_type = "MPU-6050"
         sensor_label = "Inclinómetro Giroscopio MPU-6050"
-        power_source = "battery"
     elif "PH" in tipo_str:
         sensor_type = "PH-4502C"
         sensor_label = "Sonda de pH Analógica PH-4502C"
-        power_source = "mains"
     elif "DUAL" in tipo_str:
         sensor_type = "DUAL"
-        sensor_label = "Combo Dual (DS18B20 + MPU-6050)"
-        power_source = "battery"
-    else:
+        sensor_label = "Temperatura e inclinación"
+    elif "DS18B20" in tipo_str or "TERM" in tipo_str:
         sensor_type = "DS18B20"
         sensor_label = "Sonda Térmica Estanco DS18B20"
-        power_source = "mains"
+    else:
+        sensor_type = d.tipo_dispositivo or "desconocido"
+        sensor_label = d.tipo_dispositivo or "Sin tipo registrado"
 
     bateria_val = int(ultimo_estado_nodo.bateria_pct) if (ultimo_estado_nodo and ultimo_estado_nodo.bateria_pct is not None) else None
     rssi_val = int(ultimo_estado_nodo.rssi_dbm) if (ultimo_estado_nodo and ultimo_estado_nodo.rssi_dbm is not None) else None
@@ -145,7 +144,7 @@ def _mapear_dispositivo_out(d, asignacion_activa, ultimo_estado_nodo, ultima_lec
 
     return DispositivoOut(
         id=d.id,
-        code=f"{'ESP8266' if 'ESP8266' in tipo_str else 'ESP32'}-DEV-{d.id:02d}",
+        code=f"DEV-{d.id:02d}",
         name=f"Nodo {sensor_type} ({cuba_asignada.codigo if cuba_asignada else 'Sin Asignar'})",
         mac=d.mac_address,
         model=modelo_nombre,
@@ -204,8 +203,11 @@ def crear_dispositivo(payload: DispositivoCreateIn, db: Session = Depends(busine
         )
 
     # Models are shared catalogs, provisioned outside tenant CRUD.
-    nombre_modelo = payload.model or "ESP32-WROOM-32D"
-    modelo = db.query(ModeloDispositivo).filter(func.lower(ModeloDispositivo.modelo) == nombre_modelo.lower()).first()
+    if payload.modelId is not None:
+        modelo = db.get(ModeloDispositivo, payload.modelId)
+    else:
+        nombre_modelo = payload.model or "ESP32-WROOM-32D"
+        modelo = db.query(ModeloDispositivo).filter(func.lower(ModeloDispositivo.modelo) == nombre_modelo.lower()).first()
     if modelo is None:
         raise HTTPException(409, "Modelo no aprovisionado en el catálogo")
     cuba = None

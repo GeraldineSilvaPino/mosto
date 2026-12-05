@@ -94,6 +94,32 @@ def recorrido(url):
         lector.goto(url + "/cubas/6")
         expect(lector.get_by_text("Sin registros de telemetría disponibles")).to_be_visible()
         expect(lector.get_by_role("button", name=re.compile("Iniciar Fermentación"))).to_have_count(0)
+        for ruta, titulo, accion in [
+            ("/dispositivos", "Dispositivos IoT", "Registrar dispositivo"),
+            ("/perfiles-umbrales", "Perfil y umbrales", "Nuevo perfil"),
+            ("/bitacora", "Bitácora de bodega", "Nueva entrada"),
+        ]:
+            lector.goto(url + ruta, wait_until="networkidle")
+            expect(lector.get_by_role("heading", name=titulo, exact=True)).to_be_visible()
+            expect(lector.get_by_role("button", name=accion, exact=True)).to_have_count(0)
+        for ruta in ("/usuarios", "/configuracion-empresa"):
+            lector.goto(url + ruta)
+            expect(lector.get_by_role("heading", name="Acceso restringido")).to_be_visible()
+        page.goto(url + "/perfiles-umbrales", wait_until="networkidle")
+        expect(page.get_by_role("button", name="Editar umbrales")).to_have_count(0)
+        page.goto(url + "/dispositivos")
+        expect(page.get_by_role("button", name="Registrar dispositivo")).to_be_visible()
+        page.get_by_role("button", name="Registrar dispositivo").click()
+        alta = page.get_by_role("dialog")
+        alta.get_by_label("Dirección MAC").fill("02:00:00:12:34:56")
+        alta.get_by_role("combobox", name=re.compile("^Modelo")).select_option(label="Espressif · ESP32-WROOM-32D")
+        alta.get_by_role("button", name="Registrar equipo").click()
+        expect(alta.get_by_text("Dispositivo registrado.", exact=True)).to_be_visible()
+        expect(alta.get_by_text("02:00:00:12:34:56", exact=True)).to_be_visible()
+        alta.get_by_role("button", name="Asignar cuba", exact=True).click()
+        alta.get_by_role("combobox", name=re.compile("^Cuba de destino")).select_option(label="Cuba REAL-06")
+        alta.get_by_role("button", name="Confirmar asignación").click()
+        expect(alta.get_by_text("Asignación actualizada.", exact=True)).to_be_visible()
         lector.clock.install()
         lector.goto(url + "/")
         lector.get_by_role("button", name="Estado térmico", exact=True).click()

@@ -2,6 +2,8 @@
 
 La presentación cubre cinco lotes simulados. La sexta cuba, REAL-06, queda reservada para la última etapa con el equipo físico. La revisión de partida es `aea3d71` de Fase 3. El software de la presentación se ensayó en `d5bebd8`. Los ensayos anteriores de ML y PostgreSQL sirven de antecedente. El resultado de cada ensayo nuevo se registra por separado.
 
+El seguimiento de las historias de Fase 2 y las secciones pendientes está en la [auditoría funcional](AUDITORIA_MVP_PLATAFORMA.md).
+
 | Orden | Rama | Criterio de aceptación |
 |---|---|---|
 | Revisión | `codex/mvp-auditoria` | Contrastar los hallazgos con la revisión de partida, identificar dependencias y conservar el plan en Git. |

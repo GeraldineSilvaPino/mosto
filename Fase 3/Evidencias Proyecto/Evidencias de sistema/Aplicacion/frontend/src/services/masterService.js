@@ -1,6 +1,9 @@
 import apiClient from './api.js'
 
 export const masterService = {
+  listarModelosDispositivo() {
+    return apiClient.get('/api/modelos-dispositivo').then(res => res.data)
+  },
   listarBodegas() {
     return apiClient.get('/api/bodegas').then((res) => res.data)
   },

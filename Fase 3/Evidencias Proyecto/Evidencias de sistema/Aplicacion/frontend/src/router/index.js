@@ -85,13 +85,13 @@ const routes = [
         path: 'usuarios',
         name: 'Users',
         component: () => import('../views/UsersView.vue'),
-        meta: { title: 'Gestión de Usuarios y Roles', module: 'Módulo 5: Administración' }
+        meta: { adminEmpresa: true, title: 'Gestión de Usuarios y Roles', module: 'Módulo 5: Administración' }
       },
       {
         path: 'configuracion-empresa',
         name: 'CompanyConfig',
         component: () => import('../views/CompanyConfigView.vue'),
-        meta: { title: 'Configuración Empresa / Viña', module: 'Módulo 5: Administración' }
+        meta: { adminEmpresa: true, title: 'Configuración Empresa / Viña', module: 'Módulo 5: Administración' }
       },
       {
         path: 'historial-alertas',

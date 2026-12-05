@@ -562,6 +562,7 @@ class BitacoraOut(BaseModel):
 # ==========================================
 
 class DispositivoCreateIn(BaseModel):
+    modelId: Optional[int] = Field(None, gt=0)
     code: str = Field(..., example="ESP32-CB05-TEMP")
     name: str = Field(..., example="Nodo Térmico Cuba 05")
     mac: str = Field(..., example="24:6F:28:AB:CD:EF")

@@ -1,4 +1,6 @@
 <script setup>
+import { usePermisos } from '../services/permisos'
+const { puede } = usePermisos()
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { AlertTriangle, BookOpen, ChevronDown, ChevronRight, ClipboardList, FileText, FlaskConical, PenLine, Search, Settings, SlidersHorizontal, Thermometer, X } from 'lucide-vue-next'
 import binnacleService from '../services/binnacleService'
@@ -139,12 +141,12 @@ async function saveEntry() {
   <div class="binnacle">
     <header class="page-head">
       <div><h1>Bitácora de bodega</h1><p>Observaciones e intervenciones por jornada</p></div>
-      <button ref="writeButton" type="button" class="wine-button" :aria-expanded="writing" @click="openWriter">
+      <button v-if="puede('operacion')" ref="writeButton" type="button" class="wine-button" :aria-expanded="writing" @click="openWriter">
         <PenLine :size="16" aria-hidden="true"/>Nueva entrada
       </button>
     </header>
 
-    <form v-if="writing" class="writer" @submit.prevent="saveEntry" @keydown.esc.prevent="closeWriter">
+    <form v-if="writing && puede('operacion')" class="writer" @submit.prevent="saveEntry" @keydown.esc.prevent="closeWriter">
       <header><h2>Nueva entrada</h2><button type="button" aria-label="Cerrar formulario" :disabled="saving" @click="closeWriter"><X :size="18"/></button></header>
       <div class="fields">
         <div class="field">
@@ -161,7 +163,7 @@ async function saveEntry() {
           <span class="select-wrap">
             <select id="entry-tank" v-model="draft.cuba" :disabled="saving">
               <option value="general">General</option>
-              <option v-for="tank in tanks" :key="tank.id" :value="String(tank.id)">{{ tank.nombre || tank.codigo_cuba || tank.id }}</option>
+              <option v-for="tank in tanks.filter(t => puede('operacion', t.bodega_id))" :key="tank.id" :value="String(tank.id)">{{ tank.nombre || tank.codigo_cuba || tank.id }}</option>
             </select>
             <ChevronDown :size="15" aria-hidden="true"/>
           </span>
@@ -211,7 +213,7 @@ async function saveEntry() {
               </div>
             </li>
           </ol>
-          <div v-else class="empty"><h3>La primera página está en blanco</h3><p>Registra una observación para abrir la jornada.</p><button type="button" class="text-action" @click="openWriter">Escribir la primera entrada</button></div>
+          <div v-else class="empty"><h3>La primera página está en blanco</h3><p v-if="puede('operacion')">Registra una observación para abrir la jornada.</p><button v-if="puede('operacion')" type="button" class="text-action" @click="openWriter">Escribir la primera entrada</button></div>
         </template>
         <div v-else-if="!loadError" class="empty"><h3>Sin entradas para esta búsqueda</h3><button type="button" class="text-action" @click="resetFilters">Limpiar filtros</button></div>
       </section>

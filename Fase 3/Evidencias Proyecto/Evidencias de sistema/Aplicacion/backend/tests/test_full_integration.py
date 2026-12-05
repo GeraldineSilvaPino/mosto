@@ -129,3 +129,14 @@ def test_master_catalogs(client):
     assert res_mat.status_code == 200
     assert len(res_mat.json()) >= 1
 
+
+
+def test_company_missing_identity_stays_empty_after_clearing(client):
+    fields = ["valley", "taxId", "legalName", "taxCategory", "address", "region", "contactPhone"]
+    initial = client.get("/api/empresa").json()
+    assert all(initial[field] == "" for field in fields)
+    assert client.put("/api/empresa", json={"taxId": "RUT de prueba"}).json()["taxId"] == "RUT de prueba"
+    cleared = client.put("/api/empresa", json={"taxId": "", "contactEmail": ""})
+    assert cleared.status_code == 200
+    current = client.get("/api/empresa").json()
+    assert current["taxId"] == current["contactEmail"] == ""

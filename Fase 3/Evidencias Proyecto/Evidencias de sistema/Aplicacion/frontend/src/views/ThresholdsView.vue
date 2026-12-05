@@ -1,4 +1,6 @@
 <script setup>
+import { usePermisos } from '../services/permisos'
+const { puede } = usePermisos()
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { ChevronDown, ChevronRight, Cylinder, Pencil, Plus, RefreshCw, Thermometer, X } from 'lucide-vue-next'
 import profileService from '../services/profileService'
@@ -61,7 +63,8 @@ const mode = ref('')
 const busy = ref(false)
 const formError = ref('')
 const draft = ref({})
-const canCreate = computed(() => wineries.value.length > 0 && grapes.value.length > 0 && !errors.value.bodegas && !errors.value.cepas)
+const editables = computed(() => wineries.value.filter(w => puede('perfiles', w.id)))
+const canCreate = computed(() => editables.value.length > 0 && grapes.value.length > 0 && !errors.value.bodegas && !errors.value.cepas)
 const dialogTitle = computed(() => ({ create: 'Nuevo perfil', edit: 'Editar umbrales', archive: 'Desactivar perfil' })[mode.value])
 
 async function openForm(action) {
@@ -69,7 +72,7 @@ async function openForm(action) {
   mode.value = action
   message.value = formError.value = ''
   draft.value = action === 'create' ? {
-    nomb_perfil: '', cepa_id: grapes.value[0]?.id, bodega_id: selected.value?.bodega_id || wineries.value[0]?.id,
+    nomb_perfil: '', cepa_id: grapes.value[0]?.id, bodega_id: editables.value.find(w => w.id === selected.value?.bodega_id)?.id ?? editables.value[0]?.id,
     temp_min: 18, temp_max: 26, ph_min: 3.2, ph_max: 3.8, brix_caida_min_dia: 1.5
   } : { ...selected.value }
   await nextTick()
@@ -134,11 +137,11 @@ async function save() {
       <h1>Perfil y umbrales</h1>
       <div class="actions">
         <button class="button" :disabled="loading" @click="load"><RefreshCw :size="15"/>{{ loading ? 'Actualizando…' : 'Actualizar' }}</button>
-        <button class="button primary" :disabled="loading || !canCreate" @click="openForm('create')"><Plus :size="16"/>Nuevo perfil</button>
+        <button v-if="puede('perfiles')" class="button primary" :disabled="loading || !canCreate" @click="openForm('create')"><Plus :size="16"/>Nuevo perfil</button>
       </div>
     </header>
     <p v-if="Object.keys(errors).length" class="notice error" role="alert">No se pudo actualizar la consulta de {{ Object.keys(errors).join(', ') }}. <button class="text-button" @click="load">Reintentar</button></p>
-    <p v-else-if="!loading && !canCreate" class="notice">Para crear un perfil se necesitan una bodega y una cepa disponibles.</p>
+    <p v-else-if="!loading && puede('perfiles') && !canCreate" class="notice">Para crear un perfil se necesitan una bodega y una cepa disponibles.</p>
     <p v-if="message" class="notice" role="status">{{ message }}</p>
     <template v-if="selected">
       <div class="profile-line">
@@ -166,7 +169,7 @@ async function save() {
             <div><dt>Rango de pH</dt><dd>{{ number(selected.ph_min) }} – {{ number(selected.ph_max) }}</dd></div>
             <div><dt>Descenso mínimo diario</dt><dd>{{ number(selected.brix_caida_min_dia) }} <small>°Bx/día</small></dd></div>
           </dl>
-          <button class="edit" :disabled="loading" @click="openForm('edit')"><Pencil :size="14"/>Editar umbrales</button>
+          <button v-if="puede('perfiles', selected.bodega_id)" class="edit" :disabled="loading" @click="openForm('edit')"><Pencil :size="14"/>Editar umbrales</button>
         </section>
         <section class="tanks" aria-labelledby="tank-title">
           <header class="section-head"><h2 id="tank-title">Cubas con este perfil</h2><Cylinder :size="19" aria-hidden="true"/></header>
@@ -184,7 +187,7 @@ async function save() {
         </section>
       </div>
       <ProfileHistory :key="historyKey" :profile-id="selected.id" :revision="selected.revision"/>
-      <button class="text-button archive" :disabled="loading" @click="openForm('archive')">Desactivar este perfil</button>
+      <button v-if="puede('perfiles', selected.bodega_id)" class="text-button archive" :disabled="loading" @click="openForm('archive')">Desactivar este perfil</button>
     </template>
     <p v-else class="notice">{{ loading ? 'Consultando perfiles…' : errors.perfiles ? 'Catálogo de perfiles no disponible.' : 'Todavía no hay perfiles activos.' }}</p>
     <dialog ref="dialog" aria-labelledby="form-title" @cancel.prevent="closeForm" @click.self="closeForm">
@@ -196,7 +199,7 @@ async function save() {
             <div v-if="mode === 'create'" class="field-grid">
               <label class="wide">Nombre del perfil<input v-model.trim="draft.nomb_perfil" required minlength="2" maxlength="100" :disabled="busy"/></label>
               <div class="field"><label for="profile-variety">Cepa</label><select id="profile-variety" v-model="draft.cepa_id" required :disabled="busy"><option v-for="g in grapes" :key="g.id" :value="g.id">{{ g.name }}</option></select></div>
-              <div class="field"><label for="profile-winery">Bodega</label><select id="profile-winery" v-model="draft.bodega_id" required :disabled="busy"><option v-for="w in wineries" :key="w.id" :value="w.id">{{ w.nombre }}</option></select></div>
+              <div class="field"><label for="profile-winery">Bodega</label><select id="profile-winery" v-model="draft.bodega_id" required :disabled="busy"><option v-for="w in editables" :key="w.id" :value="w.id">{{ w.nombre }}</option></select></div>
             </div>
             <p v-else><b>{{ draft.nomb_perfil }}</b> · Versión {{ draft.revision }}</p>
             <div class="field-grid">

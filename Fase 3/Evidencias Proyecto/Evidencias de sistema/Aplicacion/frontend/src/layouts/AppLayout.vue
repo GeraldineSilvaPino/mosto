@@ -3,7 +3,11 @@ import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import AppSidebar from '../components/AppSidebar.vue'
 
+import { usePermisos } from '../services/permisos'
+
+const { usuario } = usePermisos()
 const route = useRoute()
+const restringida = computed(() => route.meta.adminEmpresa && !usuario.value?.company_admin)
 const atlasLocations = { Dashboard: 'Dashboard general', CubaDetail: 'Detalle de cuba', CubaDetailParam: 'Detalle de cuba', AlertsAudit: 'Auditoría', Binnacle: 'Bitácora', Devices: 'Dispositivos IoT', Thresholds: 'Perfil y umbrales', Users: 'Usuarios y roles', CompanyConfig: 'Configuración de la viña' }
 const atlasSection = computed(() => ({ Binnacle: 'Operación', Devices: 'Configuración', Thresholds: 'Configuración', Users: 'Administración', CompanyConfig: 'Administración' })[route.name] || 'Monitoreo')
 const usaAtlas = computed(() => Boolean(atlasLocations[route.name]))
@@ -21,7 +25,8 @@ const usaAtlas = computed(() => Boolean(atlasLocations[route.name]))
 
       <!-- Contenedor de la Vista Activa -->
       <main class="content-wrapper">
-        <router-view />
+        <section v-if="restringida"><h1>Acceso restringido</h1><p>Esta sección requiere administración de todas las bodegas de la empresa.</p><RouterLink to="/">Volver al monitor</RouterLink></section>
+        <router-view v-else />
       </main>
     </div>
   </div>
