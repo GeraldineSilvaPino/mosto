@@ -2,6 +2,7 @@
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import api from '../services/api'
+import CatalogosPlataforma from '../components/CatalogosPlataforma.vue'
 import authService from '../services/authService'
 
 const router = useRouter()
@@ -64,6 +65,7 @@ function salir() { authService.cerrarSesion(); router.replace('/login') }
   <main class="clientes">
     <header><h1>Empresas cliente</h1><button type="button" @click="salir">Cerrar sesión</button></header>
     <button class="principal" type="button" @click="abrir()">Registrar empresa</button>
+    <CatalogosPlataforma />
     <p v-if="aviso" role="status">{{ aviso }}</p>
     <p v-if="error" role="alert">{{ error }} <button @click="cargar">Reintentar</button></p>
     <p v-else-if="cargando" role="status">Cargando empresas…</p>

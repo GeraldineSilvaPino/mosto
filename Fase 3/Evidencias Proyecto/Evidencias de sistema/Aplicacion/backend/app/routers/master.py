@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.services.access import business_db, lock_company, company_admin_ids
+from app.services.access import KNOWN_ROLES, business_db, company_admin_ids, lock_company, normalize_role
 from app.models import Cepa, TipoMaterialCuba, Bodega, ModeloDispositivo, Rol, UsuarioBodega
 from app.schemas import CepaOut, TipoMaterialCubaOut
 
@@ -33,6 +33,12 @@ def listar_materiales(db: Session = Depends(business_db("catalogs"))):
     materiales = db.query(TipoMaterialCuba).order_by(TipoMaterialCuba.id.asc()).all()
     return [TipoMaterialCubaOut(id=m.id, nombre=m.nombre) for m in materiales]
 
+
+
+@router.get("/roles")
+def listar_roles(db: Session = Depends(business_db("catalogs"))):
+    roles = {normalize_role(r.codigo) for r in db.query(Rol).order_by(Rol.id)}
+    return sorted(roles & KNOWN_ROLES)
 
 
 @router.get("/modelos-dispositivo")

@@ -1,13 +1,21 @@
 <script setup>
 import { usePermisos } from '../services/permisos'
 const { puede } = usePermisos()
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { useRoute, RouterLink } from 'vue-router'
 import { AlertTriangle, BookOpen, ChevronDown, ChevronRight, ClipboardList, FileText, FlaskConical, PenLine, Search, Settings, SlidersHorizontal, Thermometer, X } from 'lucide-vue-next'
 import binnacleService from '../services/binnacleService'
 import cubaService from '../services/cubaService'
+import processService from '../services/processService'
 import authService from '../services/authService'
 
+const route = useRoute()
+const intervenciones = {
+  adicion_nutrientes: 'Adición de nutrientes', inoculacion_levadura: 'Inoculación de levadura',
+  control_temperatura: 'Control de temperatura', remontaje: 'Remontaje', trasiego: 'Trasiego'
+}
 const types = {
+  ...Object.fromEntries(Object.entries(intervenciones).map(([clave, label]) => [clave, { label, icon: ClipboardList }])),
   nota: { label: 'Nota', icon: FileText },
   alerta: { label: 'Alerta', icon: AlertTriangle },
   config: { label: 'Configuración', icon: Settings },
@@ -16,7 +24,7 @@ const types = {
   medicion_manual: { label: 'Medición manual', icon: FlaskConical },
   ajuste_perfil: { label: 'Ajuste de perfil', icon: SlidersHorizontal }
 }
-const writableTypes = ['nota', 'alerta', 'config', 'lectura']
+const writableTypes = ['nota', 'alerta', 'config', 'lectura', ...Object.keys(intervenciones)]
 const typeLabel = key => types[key]?.label || String(key || 'Entrada').replaceAll('_', ' ')
 const entries = ref([])
 const tanks = ref([])
@@ -25,6 +33,14 @@ const loadError = ref('')
 const tankError = ref('')
 const search = ref('')
 const typeFilter = ref('')
+const desde = ref(''), hasta = ref('')
+const proceso = computed(() => route.query.proceso || undefined)
+const cubaProceso = ref(null)
+const sePuedeEscribir = computed(() => {
+  if (!proceso.value) return puede('operacion')
+  const sede = tanks.value.find(t => t.id === cubaProceso.value)?.bodega_id
+  return !!sede && puede('operacion', sede)
+})
 const chosenDay = ref('')
 const writing = ref(false)
 const saving = ref(false)
@@ -35,15 +51,22 @@ const messageField = ref(null)
 const author = authService.obtenerUsuarioSesion()?.name
 const draft = ref({ type: 'nota', cuba: 'general', message: '' })
 
+let consulta = 0
 async function loadEntries() {
+  const generacion = ++consulta
   loading.value = true
   loadError.value = ''
   try {
-    entries.value = await binnacleService.listarEntradas()
+    const [resultado, lote] = await Promise.all([
+      binnacleService.listarEntradas({ fermentacion_id: proceso.value }),
+      proceso.value ? processService.obtenerProceso(proceso.value) : null
+    ])
+    if (generacion === consulta) cubaProceso.value = lote?.cuba_id
+    if (generacion === consulta) entries.value = resultado
   } catch (err) {
-    loadError.value = err.message || 'No se pudo cargar la bitácora.'
+    if (generacion === consulta) loadError.value = err.message || 'No se pudo cargar la bitácora.'
   } finally {
-    loading.value = false
+    if (generacion === consulta) loading.value = false
   }
 }
 async function loadTanks() {
@@ -54,7 +77,8 @@ async function loadTanks() {
     tankError.value = 'No se pudieron cargar las cubas.'
   }
 }
-onMounted(() => { loadEntries(); loadTanks() })
+onMounted(loadTanks)
+watch(proceso, () => { entries.value = []; cubaProceso.value = null; writing.value = false; draft.value = { type: 'nota', cuba: 'general', message: '' }; loadEntries() }, { immediate: true })
 
 // El servicio devuelve un código de cuba o el identificador «cuba-NN».
 const tankNames = computed(() => {
@@ -90,14 +114,16 @@ const days = computed(() => {
     if (q && ![entry.message, entry.author, tankLabel(entry.cuba), entry.cuba, typeLabel(entry.type)].some(value => fold(value).includes(q))) continue
     const date = new Date(entry.timestamp)
     const key = dayKey(date)
+    if ((desde.value && key < desde.value) || (hasta.value && key > hasta.value)) continue
     if (!groups.has(key)) groups.set(key, { key, date, items: [] })
     groups.get(key).items.push(entry)
   }
   return [...groups.values()]
 })
 const currentDay = computed(() => days.value.find(day => day.key === chosenDay.value) || days.value[0])
-const hasFilters = computed(() => Boolean(typeFilter.value || search.value.trim()))
+const hasFilters = computed(() => Boolean(typeFilter.value || search.value.trim() || desde.value || hasta.value))
 function resetFilters() {
+  desde.value = hasta.value = ''
   typeFilter.value = ''
   search.value = ''
 }
@@ -117,11 +143,15 @@ async function closeWriter() {
 }
 async function saveEntry() {
   const message = draft.value.message.trim()
+  if (draft.value.type in intervenciones && (!draft.value.dosis?.trim() || (!proceso.value && draft.value.cuba === 'general'))) {
+    saveError.value = 'Selecciona una fermentación e indica la dosis o cantidad aplicada.'
+    return
+  }
   if (message.length < 2 || saving.value || loading.value) return
   saving.value = true
   saveError.value = ''
   try {
-    const saved = await binnacleService.registrarEntrada({ ...draft.value, message })
+    const saved = await binnacleService.registrarEntrada({ ...draft.value, message, fermentacion_id: proceso.value, dosis: draft.value.type in intervenciones ? draft.value.dosis : undefined })
     entries.value = [saved, ...entries.value.filter(entry => entry.id !== saved.id)]
     chosenDay.value = dayKey(new Date(saved.timestamp))
     resetFilters()
@@ -141,12 +171,12 @@ async function saveEntry() {
   <div class="binnacle">
     <header class="page-head">
       <div><h1>Bitácora de bodega</h1><p>Observaciones e intervenciones por jornada</p></div>
-      <button v-if="puede('operacion')" ref="writeButton" type="button" class="wine-button" :aria-expanded="writing" @click="openWriter">
+      <button v-if="sePuedeEscribir" ref="writeButton" type="button" class="wine-button" :aria-expanded="writing" @click="openWriter">
         <PenLine :size="16" aria-hidden="true"/>Nueva entrada
       </button>
     </header>
 
-    <form v-if="writing && puede('operacion')" class="writer" @submit.prevent="saveEntry" @keydown.esc.prevent="closeWriter">
+    <form v-if="writing && sePuedeEscribir" class="writer" @submit.prevent="saveEntry" @keydown.esc.prevent="closeWriter">
       <header><h2>Nueva entrada</h2><button type="button" aria-label="Cerrar formulario" :disabled="saving" @click="closeWriter"><X :size="18"/></button></header>
       <div class="fields">
         <div class="field">
@@ -158,24 +188,26 @@ async function saveEntry() {
             <ChevronDown :size="15" aria-hidden="true"/>
           </span>
         </div>
-        <div class="field">
+        <div v-if="!proceso" class="field">
           <label for="entry-tank">Cuba</label>
           <span class="select-wrap">
             <select id="entry-tank" v-model="draft.cuba" :disabled="saving">
-              <option value="general">General</option>
-              <option v-for="tank in tanks.filter(t => puede('operacion', t.bodega_id))" :key="tank.id" :value="String(tank.id)">{{ tank.nombre || tank.codigo_cuba || tank.id }}</option>
+              <option v-if="!(draft.type in intervenciones)" value="general">General</option>
+              <option v-for="tank in tanks.filter(t => puede('operacion', t.bodega_id) && (!(draft.type in intervenciones) || t.proceso_activo_id))" :key="tank.id" :value="String(tank.id)">{{ tank.nombre || tank.codigo_cuba || tank.id }}</option>
             </select>
             <ChevronDown :size="15" aria-hidden="true"/>
           </span>
         </div>
       </div>
       <p v-if="tankError" role="alert">{{ tankError }} <button type="button" class="text-action" @click="loadTanks">Reintentar</button></p>
+      <label v-if="draft.type in intervenciones">Dosis o cantidad aplicada<input v-model.trim="draft.dosis" required maxlength="100" :disabled="saving"></label>
       <label>Observación<textarea ref="messageField" v-model="draft.message" rows="3" required minlength="2" :disabled="saving" @keydown.ctrl.enter.prevent="saveEntry" @keydown.meta.enter.prevent="saveEntry"/></label>
       <p v-if="saveError" role="alert">{{ saveError }}</p>
       <footer><span>{{ author ? 'Firma · ' + author : 'Se registra con tu usuario' }}</span><div><button class="plain-button" type="button" :disabled="saving" @click="closeWriter">Cancelar</button><button class="wine-button" :disabled="saving || loading || draft.message.trim().length < 2">{{ saving ? 'Guardando…' : 'Registrar entrada' }}</button></div></footer>
     </form>
     <p v-if="confirmation" class="confirmation" role="status">{{ confirmation }}</p>
 
+    <p v-if="proceso">Bitácora del proceso #{{ proceso }} · <RouterLink to="/bitacora">Ver todas las entradas</RouterLink></p>
     <div class="notebook">
       <aside class="index" aria-labelledby="day-index">
         <div class="index-title"><BookOpen :size="21" :stroke-width="1.5" aria-hidden="true"/><h2 id="day-index">Jornadas</h2></div>
@@ -192,6 +224,8 @@ async function saveEntry() {
 
       <section class="sheet" aria-label="Registro de la jornada">
         <div class="tools">
+          <label>Desde<input v-model="desde" type="date" :max="hasta || undefined"></label>
+          <label>Hasta<input v-model="hasta" type="date" :min="desde || undefined"></label>
           <label class="search"><Search :size="16" aria-hidden="true"/><input v-model="search" type="search" aria-label="Buscar en todas las jornadas" placeholder="Buscar por texto, autor o cuba"/></label>
           <span class="select-wrap"><select v-model="typeFilter" aria-label="Filtrar por tipo de entrada"><option value="">Todos los tipos</option><option v-for="[key, count] in typeCounts" :key="key" :value="key">{{ typeLabel(key) }} ({{ count }})</option></select><ChevronDown :size="15"/></span>
         </div>
@@ -213,7 +247,7 @@ async function saveEntry() {
               </div>
             </li>
           </ol>
-          <div v-else class="empty"><h3>La primera página está en blanco</h3><p v-if="puede('operacion')">Registra una observación para abrir la jornada.</p><button v-if="puede('operacion')" type="button" class="text-action" @click="openWriter">Escribir la primera entrada</button></div>
+          <div v-else class="empty"><h3>La primera página está en blanco</h3><p v-if="sePuedeEscribir">Registra una observación para abrir la jornada.</p><button v-if="sePuedeEscribir" type="button" class="text-action" @click="openWriter">Escribir la primera entrada</button></div>
         </template>
         <div v-else-if="!loadError" class="empty"><h3>Sin entradas para esta búsqueda</h3><button type="button" class="text-action" @click="resetFilters">Limpiar filtros</button></div>
       </section>
@@ -308,7 +342,7 @@ button:disabled { opacity: .6; cursor: default; }
 .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .field { display: grid; gap: 6px; min-width: 0; }
 .writer label { display: grid; gap: 6px; font-size: .82rem; font-weight: 600; }
-.writer select, .writer textarea { width: 100%; padding: 9px 12px; font: 400 .9rem/1.5 var(--font-sans); background: var(--paper); color: var(--ink); border: 1px solid #bcaea5; border-radius: 6px; }
+.writer input, .writer select, .writer textarea { width: 100%; padding: 9px 12px; font: 400 .9rem/1.5 var(--font-sans); background: var(--paper); color: var(--ink); border: 1px solid #bcaea5; border-radius: 6px; }
 .writer select { padding-right: 28px; }
 .writer .select-wrap svg { right: 10px; }
 .writer textarea { min-height: 80px; resize: vertical; }

@@ -10,7 +10,7 @@ from sqlalchemy import desc
 from app.services.access import business_db, actor_id
 from app.services.profile_versions import snapshot, record_version
 from app.models import VersionPerfil
-from app.models import PerfilFermentacion, Cepa, Bodega, ProcesoFermentacion
+from app.models import PerfilFermentacion, Cepa, Bodega
 from app.schemas import PerfilCreateIn, PerfilUpdateIn, PerfilOut
 
 router = APIRouter(prefix="/api/perfiles", tags=["Perfiles de Fermentación y Umbrales"])
@@ -233,29 +233,13 @@ def actualizar_perfil(perfil_id: int, payload: PerfilUpdateIn, db: Session = Dep
 @router.delete("/{perfil_id}", status_code=status.HTTP_200_OK, summary="Desactivar o archivar perfil de fermentación")
 def desactivar_perfil(perfil_id: int, db: Session = Depends(business_db("profiles"))):
     """
-    Desactiva un perfil (soft-delete). Si el perfil está siendo utilizado
-    por un proceso activo en curso, bloquea la eliminación para preservar la consistencia operativa.
+    Archiva el perfil para nuevas fermentaciones y conserva sus referencias históricas.
     """
     perfil = db.query(PerfilFermentacion).filter(PerfilFermentacion.id == perfil_id).with_for_update().first()
     if not perfil:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Perfil de fermentación con ID {perfil_id} no encontrado"
-        )
-
-    # Verificar si está en uso por un proceso activo
-    proceso_activo = (
-        db.query(ProcesoFermentacion)
-        .filter(
-            ProcesoFermentacion.perfil_id == perfil.id,
-            ProcesoFermentacion.estado == "en_proceso"
-        )
-        .first()
-    )
-    if proceso_activo:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"No se puede desactivar el perfil: está asignado al proceso de fermentación activo ID {proceso_activo.id}."
         )
 
     record_version(db, perfil)

@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import AwareDatetime
 from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import desc, select
+from sqlalchemy import desc, func, select
 
 from app.services.access import business_db, actor_id
 from app.services.telemetry_v2 import aware
@@ -95,12 +95,15 @@ def _procesos_con_detalle(query):
         .where(LecturaTelemetria.fermentacion_id == ProcesoFermentacion.id)
         .order_by(LecturaTelemetria.timestamp.desc().nullslast(), LecturaTelemetria.id.desc())
         .limit(1).correlate(ProcesoFermentacion).scalar_subquery())
-    return query.add_columns(densidad).options(
+    variedad = (select(Cepa.nombre_variedad)
+        .where(Cepa.id == ProcesoFermentacion.perfil_snapshot["cepa_id"].as_integer())
+        .correlate(ProcesoFermentacion).scalar_subquery())
+    return query.add_columns(densidad, variedad).options(
         joinedload(ProcesoFermentacion.cuba),
         joinedload(ProcesoFermentacion.perfil).joinedload(PerfilFermentacion.cepa))
 
 
-def _mapear_proceso_out(p: ProcesoFermentacion, ultima_densidad) -> ProcesoOut:
+def _mapear_proceso_out(p: ProcesoFermentacion, ultima_densidad, variedad_inicial) -> ProcesoOut:
     """Helper para transformar la entidad ProcesoFermentacion al DTO ProcesoOut."""
     dia_ferm = None
     if p.fecha_inicio:
@@ -123,7 +126,7 @@ def _mapear_proceso_out(p: ProcesoFermentacion, ultima_densidad) -> ProcesoOut:
         perfil_id=p.perfil_id,
         perfil_nombre=p.perfil_snapshot.get("nomb_perfil") if p.perfil_snapshot else perfil_nombre,
         perfil_snapshot=p.perfil_snapshot,
-        cepa_nombre=cepa_nombre,
+        cepa_nombre=variedad_inicial or cepa_nombre,
         volumen_litros=float(p.volumen_litros) if p.volumen_litros is not None else None,
         brix_inicial=float(p.brix_inicial) if p.brix_inicial is not None else None,
         brix_objetivo=float(p.brix_objetivo) if p.brix_objetivo is not None else None,
@@ -157,6 +160,9 @@ def listar_procesos(
 
 @router.get("/pagina", summary="Procesos autorizados, paginados sin alterar el listado legacy")
 def pagina_procesos(response: Response, cuba_id: int | None = Query(None, gt=0),
+                    bodega_id: int | None = Query(None, gt=0), cepa_id: int | None = Query(None, gt=0),
+                    desde: AwareDatetime | None = None, hasta: AwareDatetime | None = None,
+                    estado: Literal['en_proceso', 'detenida', 'cancelada', 'finalizada'] | None = None,
                     grupo: Literal['todos', 'activos', 'cerrados'] = 'todos',
                     limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0),
                     db: Session = Depends(business_db('operations'))):
@@ -165,6 +171,19 @@ def pagina_procesos(response: Response, cuba_id: int | None = Query(None, gt=0),
         if db.query(Cuba.id).filter_by(id=cuba_id).first() is None:
             raise HTTPException(404, 'Cuba inexistente o fuera del ámbito autorizado')
         query = query.filter(ProcesoFermentacion.cuba_id == cuba_id)
+    if desde and hasta and desde >= hasta:
+        raise HTTPException(422, "El inicio del rango debe preceder al fin")
+    if desde:
+        query = query.filter(ProcesoFermentacion.fecha_inicio >= aware(desde))
+    if hasta:
+        query = query.filter(ProcesoFermentacion.fecha_inicio < aware(hasta))
+    if estado:
+        query = query.filter(ProcesoFermentacion.estado == estado)
+    if bodega_id:
+        query = query.filter(ProcesoFermentacion.cuba.has(Cuba.bodega_id == bodega_id))
+    if cepa_id:
+        query = query.join(PerfilFermentacion, ProcesoFermentacion.perfil_id == PerfilFermentacion.id).filter(
+            func.coalesce(ProcesoFermentacion.perfil_snapshot["cepa_id"].as_integer(), PerfilFermentacion.cepa_id) == cepa_id)
     active = ProcesoFermentacion.abierto
     if grupo == 'activos':
         query = query.filter(active)

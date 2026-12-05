@@ -46,6 +46,7 @@ import authService from '../services/authService'
 import alertService from '../services/alertService'
 import binnacleService from '../services/binnacleService'
 import EpisodeEvidence from '../components/EpisodeEvidence.vue'
+import masterService from '../services/masterService'
 import cubaService from '../services/cubaService'
 
 // ==========================================
@@ -87,6 +88,9 @@ const datePreset = ref('all') // all | 7d | vintage
 const filterSeverity = ref('all')
 const filterResolution = ref('all') // all | resolved | mitigated | pending | false_alarm
 const filterCuba = ref('all')
+const filterBodega = ref('all')
+const bodegas = ref([])
+const bodegaId = computed(() => filterBodega.value === 'all' ? null : filterBodega.value)
 
 // Modal de detalle y resolución
 const isAuditModalOpen = ref(false)
@@ -229,7 +233,7 @@ async function loadMetricas() {
   metricsError.value = ''
   try {
     const cubaIdParam = filterCuba.value !== 'all' ? filterCuba.value : null
-    const data = await alertService.obtenerMetricas(cubaIdParam)
+    const data = await alertService.obtenerMetricas(cubaIdParam, null, bodegaId.value)
     if (generation !== metricsGeneration) return
     if (data) {
       metricas.value = {
@@ -249,16 +253,21 @@ async function loadMetricas() {
 }
 
 let incidentRevision = 0
-async function loadData(showToastFeedback = false) {
-  if (isLoading.value) return
+let loadGeneration = 0
+async function loadData(showToastFeedback = false, nuevaBodega = false) {
+  if (isLoading.value && !nuevaBodega) return
+  const generation = ++loadGeneration
+  const ubicacion = { bodega_id: bodegaId.value }
   const revision = incidentRevision
   isLoading.value = true
   try {
     // 1. Cargar métricas oficiales calculadas por backend (GET /api/alertas/metricas)
     await loadMetricas()
+    if (generation !== loadGeneration) return
+    bodegas.value = await masterService.listarBodegas()
 
     const pageSize = 500
-    const alertsData = await alertService.listarAlertas({ limit: pageSize })
+    const alertsData = await alertService.listarAlertas({ ...ubicacion, limit: pageSize })
     if (!Array.isArray(alertsData)) throw new Error('Respuesta de auditoría inválida')
     const byId = new Map(alertsData.map(dto => [dto.id, dto]))
     // El turno también necesita las incidencias abiertas antes de la ventana reciente.
@@ -267,13 +276,13 @@ async function loadData(showToastFeedback = false) {
         let offset = 0
         let page
         do {
-          page = await alertService.listarAlertas({ estado, limit: pageSize, offset })
+          page = await alertService.listarAlertas({ ...ubicacion, estado, limit: pageSize, offset })
           for (const dto of page) byId.set(dto.id, dto)
           offset += page.length
         } while (page.length === pageSize)
       }
     }
-    if (revision !== incidentRevision) return
+    if (generation !== loadGeneration || revision !== incidentRevision) return
     auditLogs.value = Array.from(byId.values(), mapBackendAlertToAudit)
     hasLoadedLogs.value = true
     loadError.value = ''
@@ -292,9 +301,10 @@ async function loadData(showToastFeedback = false) {
       showToast('Auditoría y métricas MTTR actualizadas.')
     }
   } catch (err) {
+    if (generation !== loadGeneration) return
     loadError.value = auditLogs.value.length ? 'No se pudo actualizar la auditoría. Se muestra la última consulta.' : 'No se pudo consultar el historial. Usa Actualizar para reintentar.'
   } finally {
-    isLoading.value = false
+    if (generation === loadGeneration) isLoading.value = false
   }
 }
 
@@ -317,6 +327,12 @@ onBeforeUnmount(() => {
 })
 
 // Recalcular métricas cuando cambia el filtro de cuba
+watch(filterBodega, () => {
+  filterCuba.value = 'all'
+  auditLogs.value = []
+  hasLoadedLogs.value = false
+  loadData(false, true)
+})
 watch(filterCuba, () => {
   loadMetricas()
 })
@@ -382,22 +398,28 @@ const filteredLogs = computed(() => {
 })
 
 const journalFilterCount = computed(() => [datePreset, filterSeverity, filterResolution].filter(f => f.value !== 'all').length)
-const hasFilters = computed(() => Boolean(searchQuery.value || [datePreset, filterSeverity, filterResolution, filterCuba].some(f => f.value !== 'all')))
+const hasFilters = computed(() => Boolean(searchQuery.value || [datePreset, filterSeverity, filterResolution, filterCuba, filterBodega].some(f => f.value !== 'all')))
 function resetFilters() {
   searchQuery.value = ''
-  datePreset.value = filterSeverity.value = filterResolution.value = filterCuba.value = 'all'
+  datePreset.value = filterSeverity.value = filterResolution.value = filterCuba.value = filterBodega.value = 'all'
 }
 const displayMetric = value => value == null ? '—' : value.toLocaleString('es-CL')
 const dateLabel = new Intl.DateTimeFormat('es-CL', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
 const journalDays = computed(() => {
   const days = new Map()
-  const sorted = [...filteredLogs.value].sort((a, b) => b.detectedAt.localeCompare(a.detectedAt) || b.rawId - a.rawId)
-  for (const log of sorted) {
-    const key = log.detectedAt.slice(0, 10)
-    if (!days.has(key)) {
-      const date = new Date(log.detectedAtRaw)
-      days.set(key, { key, label: log.detectedAtRaw && Number.isFinite(+date) ? dateLabel.format(date) : 'Fecha desconocida', rows: [] })
+  const prioridad = { critica: 0, alta: 1, media: 2, baja: 3 }
+  const sorted = [...filteredLogs.value].sort((a, b) => {
+    if (showingPending.value) {
+      const diferencia = (prioridad[a.raw.severidad] ?? 4) - (prioridad[b.raw.severidad] ?? 4)
+      if (diferencia) return diferencia
     }
+    return new Date(b.detectedAtRaw) - new Date(a.detectedAtRaw) || b.rawId - a.rawId
+  })
+  for (const log of sorted) {
+    const date = new Date(log.detectedAtRaw)
+    const fecha = log.detectedAtRaw && Number.isFinite(+date) ? dateLabel.format(date) : 'Fecha desconocida'
+    const key = showingPending.value ? log.severityLabel + ' · ' + fecha : fecha
+    if (!days.has(key)) days.set(key, { key, label: key, rows: [] })
     days.get(key).rows.push(log)
   }
   return [...days.values()]
@@ -411,7 +433,7 @@ const cubasAvailable = computed(() => {
       map.set(String(i.cubaId), { id: String(i.cubaId), code: i.cubaCode, name: i.cubaName })
     }
   })
-  cubasList.value.forEach(c => {
+  cubasList.value.filter(c => !bodegaId.value || c.bodega_id === bodegaId.value).forEach(c => {
     if (!map.has(String(c.id))) {
       map.set(String(c.id), { id: String(c.id), code: c.codigo_cuba || `CB-${c.id}`, name: c.nombre || `Cuba ${c.codigo_cuba}` })
     }
@@ -611,6 +633,7 @@ function exportarSeleccion() {
         <p v-if="metricas.total_alertas != null">{{ metricas.total_resueltas }} de {{ metricas.total_alertas }} incidencias resueltas</p>
       </div>
       <div class="balance-body">
+        <label class="scope"><span>Bodega</span><span class="scope-picker"><select v-model="filterBodega" aria-label="Bodega"><option value="all">Todas las bodegas</option><option v-for="b in bodegas" :key="b.id" :value="b.id">{{ b.nombre }}</option></select><ChevronDown :size="15" aria-hidden="true"/></span></label>
         <label class="scope"><span>Historial de</span><span class="scope-picker"><select v-model="filterCuba" aria-label="Cuba"><option value="all">Todas las cubas</option><option v-for="c in cubasAvailable" :key="c.id" :value="c.id">{{ c.code }}</option></select><ChevronDown :size="15" aria-hidden="true"/></span></label>
         <dl><div><dt>Alertas activas</dt><dd>{{ displayMetric(metricas.alertas_activas) }}</dd></div><div><dt>Críticas activas</dt><dd>{{ displayMetric(metricas.alertas_criticas) }}</dd></div><div><dt>Tiempo medio de resolución</dt><dd>{{ displayMetric(metricas.mttr_promedio_minutos) }} <small v-if="metricas.mttr_promedio_minutos != null">min</small></dd></div></dl>
       </div>

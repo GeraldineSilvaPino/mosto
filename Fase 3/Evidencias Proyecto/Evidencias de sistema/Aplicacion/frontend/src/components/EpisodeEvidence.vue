@@ -54,6 +54,11 @@ watch(() => [props.alert?.id, props.revision, props.alert?.estado, interventions
           <div><dt>Umbral de recuperación</dt><dd>{{ number(alert.evidencia?.configuration?.recovery_slope_threshold) }} °Bx/h</dd></div>
           <div><dt>Configurada por</dt><dd>Usuario #{{ alert.evidencia?.configuration?.configured_by ?? 'N/D' }}</dd></div>
         </template>
+        <template v-else-if="alert.version_regla === 'perfil-quimico-v1'">
+          <div><dt>Valor observado</dt><dd>{{ number(alert.evidencia?.measured) }} {{ alert.tipo_alerta === 'caida_brix_baja' ? '°Bx/día' : 'pH' }}</dd></div>
+          <div><dt>Límite aplicado</dt><dd>{{ number(alert.evidencia?.limit) }}</dd></div>
+          <div v-if="alert.evidencia?.baseline_message_id"><dt>Mensaje de referencia del día anterior</dt><dd>#{{ alert.evidencia.baseline_message_id }}</dd></div>
+        </template>
         <template v-else>
           <div><dt>Temperatura al confirmar</dt><dd>{{ alert.evidencia?.temperature_c ?? 'N/D' }} °C</dd></div>
           <div><dt>Perfil aplicado</dt><dd>{{ alert.evidencia?.configuration?.temp_min ?? 'N/D' }}–{{ alert.evidencia?.configuration?.temp_max ?? 'N/D' }} °C</dd></div>

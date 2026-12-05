@@ -76,10 +76,11 @@ export default {
    * Obtiene los KPIs globales de auditoría y la métrica MTTR calculada
    * @param {number|string|null} cubaId - ID opcional de la cuba para filtrar
    */
-  obtenerMetricas(cubaId = null, estado = null) {
+  obtenerMetricas(cubaId = null, estado = null, bodegaId = null) {
     const params = (cubaId !== null && cubaId !== undefined && cubaId !== '' && cubaId !== 'all')
       ? { cuba_id: Number(cubaId) }
       : {}
+    if (bodegaId) params.bodega_id = bodegaId
     if (estado) params.estado = estado
     return apiClient.get('/api/alertas/metricas', { params }).then((res) => res.data)
   },

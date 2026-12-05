@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import and_, desc, func, extract
 
 from app.services.access import business_db, actor_id
-from app.models import PerfilFermentacion, EventoAlerta, ProcesoFermentacion, AuditoriaAlerta, BitacoraIntervencion
+from app.models import Cuba, PerfilFermentacion, EventoAlerta, ProcesoFermentacion, AuditoriaAlerta, BitacoraIntervencion
 from app.services.telemetry_v2 import aware, utc_now
 from app.services.episodes import record_action
 from app.schemas import AlertaOut, AlertaAtenderIn, AlertaResolverIn, AlertasMetricasOut
@@ -38,9 +38,21 @@ def _extra_filters(query, estado=None, severidad=None, tipo_alerta=None, origen=
     return query
 
 
+def _filtrar_ubicacion(query, cuba_id, bodega_id):
+    if isinstance(cuba_id, int) or isinstance(bodega_id, int):
+        query = query.join(ProcesoFermentacion, EventoAlerta.fermentacion_id == ProcesoFermentacion.id)
+    if isinstance(cuba_id, int):
+        query = query.filter(ProcesoFermentacion.cuba_id == cuba_id)
+    if isinstance(bodega_id, int):
+        query = query.join(Cuba, ProcesoFermentacion.cuba_id == Cuba.id).filter(Cuba.bodega_id == bodega_id)
+    return query
+
+
 def _construir_titulo_descripcion(alerta: EventoAlerta) -> Tuple[str, str]:
     """Genera título y descripción descriptiva en base al tipo de alerta y severidad."""
     tipo = alerta.tipo_alerta or "desconocida"
+    if alerta.version_regla == "perfil-quimico-v1":
+        return alerta.mensaje, f"Valor observado {alerta.valor_registrado} · límite del perfil {alerta.valor_limite}."
     if alerta.version_regla and tipo == "brix_ralentizacion":
         return ("Ralentización de Brix aparente (simulación)", alerta.mensaje)
     if alerta.version_regla:
@@ -172,6 +184,7 @@ def listar_alertas(
     origen: Optional[str] = Query(None, description="fisico o simulado; omitir incluye legacy"),
     limit: int = Query(50, ge=1, le=500, description="Límite máximo de alertas a retornar (paginación)"),
     offset: int = Query(0, ge=0, description="Cantidad de registros a omitir para paginación"),
+    bodega_id: Optional[int] = Query(None, gt=0),
     db: Session = Depends(business_db("operations"))
 ):
     """
@@ -193,14 +206,10 @@ def listar_alertas(
         query = query.filter(EventoAlerta.tipo_alerta == tipo_alerta.strip().lower())
 
     # 4. Filtro por cuba específica (mediante join al proceso activo o asociado)
-    if isinstance(cuba_id, int):
-        query = (
-            query.join(ProcesoFermentacion, EventoAlerta.fermentacion_id == ProcesoFermentacion.id)
-            .filter(ProcesoFermentacion.cuba_id == cuba_id)
-        )
+    query = _filtrar_ubicacion(query, cuba_id, bodega_id)
 
     # Orden cronológico descendente: las alertas más recientes primero
-    query = query.order_by(desc(EventoAlerta.timestamp))
+    query = query.order_by(desc(EventoAlerta.timestamp), desc(EventoAlerta.id))
 
     # Paginación segura
     lim = limit if isinstance(limit, int) else 50
@@ -216,6 +225,7 @@ def obtener_metricas_alertas(
     cuba_id: Optional[int] = Query(None, description="Filtrar métricas por ID de cuba específica"),
     estado: Optional[str] = Query(None), severidad: Optional[str] = Query(None),
     tipo_alerta: Optional[str] = Query(None), origen: Optional[str] = Query(None),
+    bodega_id: Optional[int] = Query(None, gt=0),
     db: Session = Depends(business_db("operations"))
 ):
     """
@@ -241,9 +251,7 @@ def obtener_metricas_alertas(
                      contar.filter(resuelta), contar.filter(tiempo_valido), func.avg(minutos).filter(tiempo_valido),
                      contar.filter(sin_recuperacion))
     query = _extra_filters(query, estado, severidad, tipo_alerta, origen)
-    if isinstance(cuba_id, int):
-        query = query.join(ProcesoFermentacion, EventoAlerta.fermentacion_id == ProcesoFermentacion.id).filter(
-            ProcesoFermentacion.cuba_id == cuba_id)
+    query = _filtrar_ubicacion(query, cuba_id, bodega_id)
 
     total_alertas, total_activas, total_criticas, total_resueltas, muestras_mttr, promedio, abiertas = query.one()
     mttr_promedio = round(float(promedio), 2) if muestras_mttr else None

@@ -104,14 +104,27 @@ async function load() {
   } catch (err) { if (token === generation) error.value = err.message || 'No se pudo consultar la comparación.' }
   finally { if (token === generation) busy.value = false }
 }
-watch(() => props.processId, async () => {
-  reference.value = ''; cutoff.value = ''; candidates.value = []
-  const ident = props.processId
-  load()
+const referenceOffset = ref(0), moreReferences = ref(false), loadingReferences = ref(false)
+let generationReferences = 0
+async function referencias(reiniciar = false) {
+  if (loadingReferences.value && !reiniciar) return
+  const current = ++generationReferences
+  loadingReferences.value = true
+  if (reiniciar) { referenceOffset.value = 0; candidates.value = []; moreReferences.value = false }
   try {
-    const result = await api.get('/api/procesos')
-    if (ident === props.processId) candidates.value = result.data.filter(p => p.id !== ident)
-  } catch { if (ident === props.processId) error.value = 'No se pudo cargar la lista de procesos de referencia.' }
+    const { data } = await api.get('/api/procesos/pagina', { params: { limit: 20, offset: referenceOffset.value } })
+    if (current !== generationReferences) return
+    candidates.value.push(...data.items.filter(p => p.id !== props.processId))
+    referenceOffset.value += data.items.length
+    moreReferences.value = data.has_more
+  } catch (err) {
+    if (current === generationReferences) { error.value = err.message; moreReferences.value = true }
+  } finally { if (current === generationReferences) loadingReferences.value = false }
+}
+watch(() => props.processId, () => {
+  reference.value = ''; cutoff.value = ''
+  load()
+  referencias(true)
 }, { immediate: true })
 onBeforeUnmount(() => { generation++; controller?.abort(); destroy() })
 </script>
@@ -123,6 +136,7 @@ onBeforeUnmount(() => { generation++; controller?.abort(); destroy() })
     <form @submit.prevent="load">
       <label>Variable de comparación<select v-model="variable" :disabled="busy"><option v-for="(name, key) in variables" :key="key" :value="key">{{ name }}</option></select></label>
       <label>Proceso de referencia<select v-model="reference" :disabled="busy"><option value="">Solo este proceso</option><option v-for="p in candidates" :key="p.id" :value="p.id">{{ p.codigo_cuba }} · proceso {{ p.id }} · {{ p.estado }}</option></select></label>
+      <button v-if="moreReferences" type="button" :disabled="loadingReferences" @click="referencias()">Cargar más referencias</button>
       <label>Ventana<select v-model="hours" :disabled="busy"><option :value="24">24 horas</option><option :value="48">48 horas</option><option :value="168">7 días</option></select></label>
       <label>Ver datos hasta (hora local)<input v-model="cutoff" type="datetime-local" :max="maxCutoff" :disabled="busy" /><small>Vacío: hasta ahora</small></label>
       <button :disabled="busy">{{ busy ? 'Consultando…' : 'Aplicar filtros' }}</button>

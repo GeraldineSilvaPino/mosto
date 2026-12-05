@@ -83,6 +83,10 @@ class Cepa(Base):
     nombre_variedad = Column(String(100), unique=True, nullable=False) # Cabernet Sauvignon, Carménère...
 
 
+Index("uq_material_nombre_normalizado", func.lower(TipoMaterialCuba.nombre), unique=True)
+Index("uq_cepa_variedad_normalizada", func.lower(Cepa.nombre_variedad), unique=True)
+
+
 class Cuba(Base):
     __tablename__ = "CUBA"
     __table_args__ = (
@@ -202,6 +206,12 @@ class ModeloDispositivo(Base):
     modelo = Column(String(100), nullable=False)
     arquitectura = Column(String(100), nullable=True)
     version_hardware = Column(String(50), nullable=True)
+
+
+Index("uq_modelo_identidad_normalizada",
+      func.lower(func.coalesce(ModeloDispositivo.marca, "")),
+      func.lower(ModeloDispositivo.modelo),
+      func.lower(func.coalesce(ModeloDispositivo.version_hardware, "")), unique=True)
 
 
 class Dispositivo(Base):

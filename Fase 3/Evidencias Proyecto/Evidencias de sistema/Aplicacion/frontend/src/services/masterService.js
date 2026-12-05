@@ -1,6 +1,9 @@
 import apiClient from './api.js'
 
 export const masterService = {
+  listarRoles() {
+    return apiClient.get('/api/roles').then(res => res.data)
+  },
   listarModelosDispositivo() {
     return apiClient.get('/api/modelos-dispositivo').then(res => res.data)
   },

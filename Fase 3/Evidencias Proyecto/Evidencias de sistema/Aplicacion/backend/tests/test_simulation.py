@@ -195,6 +195,7 @@ def test_bound_trajectory_cannot_follow_device_into_another_process(client, flee
     sender = APISender(client)
     worker = Worker(config, tmp_path / "moved.db", sender, keys)
     assert worker.tick(max_per_device=1) == 1
+    assert client.post("/api/dispositivos/desvincular", json={"dispositivo_id": 1}).status_code == 200
     assert client.post("/api/dispositivos/vincular", json={"dispositivo_id": 1, "cuba_id": 2}).status_code == 200
     body = dict(sender.sent[0], sequence=97, observed_at=(config.devices[0].simulation.process_start + timedelta(seconds=97*300)).isoformat())
     # Today's new-assignment timestamp is after the original start + eight hours.
@@ -368,7 +369,11 @@ def test_recover_history_after_lost_ack_and_restart(client, fleet, tmp_path):
     config, keys = fleet
     device = config.devices[1].model_copy(update={"first_sequence": 300})
     config = config.model_copy(update={"devices": [device]})
-    sender = APISender(client)
+    class SenderConDensidad(APISender):
+        def restore_history(self, packets, token):
+            return super().restore_history([{**packet, "density_sg": 1.075} for packet in packets], token)
+
+    sender = SenderConDensidad(client)
     now = device.simulation.process_start + timedelta(hours=50)
     path = tmp_path / "recover.sqlite"
     sender.drop_history_ack = True
@@ -384,6 +389,7 @@ def test_recover_history_after_lost_ack_and_restart(client, fleet, tmp_path):
             resumed.tick(now + timedelta(seconds=4), max_per_device=100)
         assert resumed.statuses()[0]["next_sequence"] == 601
         with SessionLocal() as db:
+            assert db.query(m.LecturaTelemetria).filter_by(densidad_sg=1.075).count() > 0
             assert db.query(m.MensajeTelemetria).count() == 301
             assert db.query(m.LecturaTelemetria).count() == 301
         assert client.get("/api/cubas/2/ml-prediction").json()["riesgo_pct"] is not None

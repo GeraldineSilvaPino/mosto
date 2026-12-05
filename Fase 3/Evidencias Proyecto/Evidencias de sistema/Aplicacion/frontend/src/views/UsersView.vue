@@ -5,7 +5,8 @@ import masterService from '../services/masterService'
 import userService from '../services/userService'
 import authService from '../services/authService'
 
-const roles = { admin: 'Administrador', enologo: 'Enólogo', operador: 'Operario', lector: 'Solo lectura' }
+const etiquetasRol = { admin: 'Administrador', enologo: 'Enólogo', operador: 'Operario', lector: 'Solo lectura' }
+const roles = ref({})
 const accounts = ref([])
 const warehouses = ref([])
 const warehouseId = ref(null)
@@ -35,7 +36,8 @@ async function load() {
   loading.value = true
   loadError.value = ''
   try {
-    const [people, locations] = await Promise.all([userService.listar(), userService.bodegas()])
+    const [people, locations, catalogo] = await Promise.all([userService.listar(), userService.bodegas(), masterService.listarRoles()])
+    roles.value = Object.fromEntries(catalogo.map(codigo => [codigo, etiquetasRol[codigo] || codigo]))
     accounts.value = people
     warehouses.value = locations
     if (!warehouse.value) warehouseId.value = locations[0]?.id ?? null
@@ -52,7 +54,7 @@ const dialog = ref(null)
 const mode = ref('')
 const personId = ref(null)
 const person = computed(() => team.value.find(row => row.id === personId.value))
-const blankForm = () => ({ name: '', email: '', password: '', role: 'operador' })
+const blankForm = () => ({ name: '', email: '', password: '', role: roles.value.operador ? 'operador' : Object.keys(roles.value)[0] })
 const form = ref(blankForm())
 const busy = ref(false)
 const formError = ref('')

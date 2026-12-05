@@ -85,6 +85,8 @@ La clave idempotente es `(dispositivo, boot_id, sequence)`. Se compara el hash d
 
 Se conserva la restricción heredada de una lectura por `(dispositivo, timestamp)`: enviar otra secuencia con exactamente la misma hora devuelve 409, sin escribir un mensaje parcial. Los clientes deben reintentar la observación original, no inventar otra secuencia para la misma muestra.
 
+El mensaje admite además `ph` (0–14) y `density_sg` (densidad relativa medida, positiva e inferior a 10). Omitirlos deja esos canales sin valor. La API conserva la identidad de mensajes anteriores que omitían estos campos. La regla diaria de °Brix compara valores utilizables de la misma asignación y calibración separados por un día, con tolerancia de cinco minutos hacia atrás.
+
 ## Tiempo, calidad y persistencia
 
 - `observed_at`: instante medido por el emisor, normalizado a UTC. `received_at`: hora del servidor al comenzar a procesar la petición, antes de esperar bloqueos. No es la hora de commit.
@@ -97,6 +99,10 @@ Se conserva la restricción heredada de una lectura por `(dispositivo, timestamp
 - Un 201 confirma persistencia, no que ambos sensores sean válidos. El emisor debe leer las calidades y diagnósticos del comprobante. Los sobres rechazados por validación/autorización no se guardan como mensajes aceptados.
 
 `MENSAJE_TELEMETRIA` conserva identidad, sobre normalizado, hash, referencia de calibración, calidad, diagnóstico y enlaces históricos. `LECTURA_TELEMETRIA` mantiene una proyección compatible con las consultas actuales, con origen `v2_fisico` o `v2_simulado`. Ambas escrituras, los episodios térmicos y la última recepción del dispositivo se confirman en una transacción. El indicador global heredado `lectura_valida` requiere ambos canales válidos; consumidores futuros deben utilizar las calidades independientes.
+
+## Estado del nodo
+
+El nodo envía su estado mediante `POST /api/v2/telemetria/estado` con su credencial individual. El cuerpo incluye `device_id`, `observed_at` con zona horaria y `network_state`. Puede incluir `battery_pct` (entero entre 0 y 100), `battery_voltage` (voltios, dos decimales) y `rssi_dbm` (entero no positivo). Un envío nuevo devuelve 201. Repetir el mismo instante y contenido devuelve 200 y el identificador original. Un valor distinto para ese instante recibe 409. La ficha de inventario muestra los valores del último reporte por hora de observación.
 
 ## Migración, interfaz y límites
 

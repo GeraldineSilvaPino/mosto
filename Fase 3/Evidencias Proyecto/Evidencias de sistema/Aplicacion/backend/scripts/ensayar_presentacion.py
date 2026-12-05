@@ -83,6 +83,11 @@ def ensayar(carpeta, dist, puerto, password, solo_comprobar, navegador):
                     # Reproducir la historia primero y después tres observaciones sucesivas.
                     for minutos in (10, 10, 10, 10, 5, 0):
                         worker.tick(ahora - timedelta(minutes=minutos), max_per_device=100)
+                    nodo = config.devices[0]
+                    api.post("/api/v2/telemetria/estado", headers={"X-Mosto-Device-Key": keys[nodo.key_env]},
+                             json={"device_id": nodo.device_id, "observed_at": ahora.isoformat(),
+                                   "battery_pct": 18, "battery_voltage": 3.48, "rssi_dbm": -72,
+                                   "network_state": "conectado"}).raise_for_status()
                     cubas = api.get("/api/cubas").raise_for_status().json()
                     scores = {c["codigo_cuba"]: c["prediccion_ml"]["riesgo_pct"] for c in cubas
                               if c["codigo_cuba"].startswith("SIM-") and c["prediccion_ml"]}

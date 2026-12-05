@@ -6,13 +6,14 @@ from typing import List, Optional
 from datetime import datetime, timedelta
 import re
 from fastapi import APIRouter, Depends, HTTPException, status, Query
+from pydantic import AwareDatetime
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import desc, func
 
 from app.services.access import business_db, actor_id
 from app.services.telemetry_v2 import aware, utc_now
 from app.models import BitacoraIntervencion, Usuario, Cuba, ProcesoFermentacion, EventoAlerta
-from app.schemas import BitacoraOut, BitacoraCreateIn
+from app.schemas import BitacoraOut, BitacoraCreateIn, TIPOS_INTERVENCION_BODEGA
 
 router = APIRouter(prefix="/api/bitacora", tags=["Bitácora Enológica"])
 
@@ -66,6 +67,7 @@ def _mapear_bitacora_out(b: BitacoraIntervencion) -> BitacoraOut:
 def listar_entradas_bitacora(
     tipo: Optional[str] = Query(None, description="Filtro por tipo: nota, alerta, config, lectura"),
     cuba: Optional[str] = Query(None, description="Filtro por cuba: general, cuba-01, etc."),
+    desde: AwareDatetime | None = None, hasta: AwareDatetime | None = None,
     search: Optional[str] = Query(None, description="Búsqueda por texto libre"),
     alerta_id: Optional[int] = Query(None, gt=0),
     fermentacion_id: Optional[int] = Query(None, gt=0),
@@ -74,6 +76,12 @@ def listar_entradas_bitacora(
     """Retorna la lista cronológica de entradas de la bitácora enológica."""
     query = db.query(BitacoraIntervencion).options(joinedload(BitacoraIntervencion.usuario),
                                                  joinedload(BitacoraIntervencion.cuba))
+    if desde and hasta and desde >= hasta:
+        raise HTTPException(422, "El inicio del rango debe preceder al fin")
+    if desde:
+        query = query.filter(BitacoraIntervencion.fecha_registro >= aware(desde))
+    if hasta:
+        query = query.filter(BitacoraIntervencion.fecha_registro < aware(hasta))
     if isinstance(alerta_id, int):
         query = query.filter(BitacoraIntervencion.alerta_id == alerta_id)
     if isinstance(fermentacion_id, int):
@@ -93,7 +101,7 @@ def listar_entradas_bitacora(
         q_clean = f"%{search.strip().lower()}%"
         query = query.filter(func.lower(BitacoraIntervencion.descripcion).like(q_clean))
 
-    entradas = query.order_by(desc(BitacoraIntervencion.fecha_registro)).all()
+    entradas = query.order_by(desc(BitacoraIntervencion.fecha_registro), desc(BitacoraIntervencion.id)).all()
     return [_mapear_bitacora_out(e) for e in entradas]
 
 
@@ -127,6 +135,9 @@ def crear_entrada_bitacora(payload: BitacoraCreateIn, db: Session = Depends(busi
         )
         if proceso:
             fermentacion_id = proceso.id
+
+    if payload.type in TIPOS_INTERVENCION_BODEGA and fermentacion_id is None:
+        raise HTTPException(422, "La intervención requiere una fermentación")
 
     nueva_entrada = BitacoraIntervencion(
         tipo_intervencion=payload.type.lower().strip(),

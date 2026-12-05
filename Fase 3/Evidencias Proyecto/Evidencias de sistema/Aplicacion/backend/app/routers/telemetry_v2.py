@@ -1,13 +1,14 @@
 """Device-key HTTP ingress; JWT and shared demo keys do not authorize ingestion."""
 from typing import Annotated
-from fastapi import APIRouter, Body, Depends, Header, Response
+from fastapi import APIRouter, Body, Depends, HTTPException, Header, Response
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.services.telemetry_v2 import ingest, accepted, authenticate_device, utc_now
+from app.services.telemetry_v2 import ingest, accepted, authenticate_device, utc_now, aware, MAX_FUTURE_SKEW
 from app.services.access import business_db
-from app.telemetry_contract import TelemetryV2, TelemetryAccepted
-from app.models import MensajeTelemetria, CalibracionDispositivo
+from app.telemetry_contract import TelemetryV2, TelemetryAccepted, EstadoNodoV2
+from app.models import MensajeTelemetria, CalibracionDispositivo, TelemetriaEstadoNodo
 
 ingest_router = APIRouter(prefix="/api/v2/telemetria", tags=["Telemetría v2"])
 audit_router = APIRouter(prefix="/api/v2/telemetria", tags=["Auditoría de telemetría"])
@@ -37,6 +38,45 @@ def receive(payload: TelemetryV2, response: Response,
     response.status_code = 200 if result.duplicate else 201
     response.headers["Cache-Control"] = "no-store"
     return result
+
+
+@ingest_router.post("/estado", status_code=201)
+def recibir_estado(payload: EstadoNodoV2, response: Response,
+                   device_key: str | None = Header(default=None, alias="X-Mosto-Device-Key"),
+                   db: Session = Depends(get_db)):
+    recibido = utc_now()
+    dispositivo, _ = authenticate_device(db, device_key, payload.device_id, recibido)
+    instante = aware(payload.observed_at)
+    if instante > recibido + MAX_FUTURE_SKEW:
+        raise HTTPException(422, "La observación supera la tolerancia de reloj")
+    datos = dict(bateria_pct=payload.battery_pct, bateria_volt=payload.battery_voltage,
+                 rssi_dbm=payload.rssi_dbm, estado_red=payload.network_state)
+    def existente():
+        return db.query(TelemetriaEstadoNodo).filter_by(dispositivo_id=payload.device_id, timestamp=instante).first()
+
+    def confirmar_reenvio(fila):
+        guardados = {k: getattr(fila, k) for k in datos} if fila else {}
+        if guardados.get("bateria_volt") is not None:
+            guardados["bateria_volt"] = float(guardados["bateria_volt"])
+        if guardados != datos:
+            raise HTTPException(409, "Existe un reporte distinto para ese instante")
+        response.status_code = 200
+        return {"id": fila.id, "duplicado": True}
+
+    anterior = existente()
+    if anterior:
+        return confirmar_reenvio(anterior)
+    fila = TelemetriaEstadoNodo(dispositivo_id=dispositivo.id, timestamp=instante, **datos)
+    db.add(fila)
+    dispositivo.ultima_recepcion = recibido
+    try:
+        db.flush()
+        ident = fila.id
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return confirmar_reenvio(existente())
+    return {"id": ident, "duplicado": False}
 
 
 @ingest_router.post("/historial-simulado")

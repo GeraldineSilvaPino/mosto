@@ -122,3 +122,30 @@ def test_upgrade_existing_local_profiles_preserves_values_without_inventing_hist
             assert db.query(m.VersionPerfil).count() == 0
     finally:
         engine.dispose()
+
+
+def test_limites_y_version_por_lote_al_editar_y_archivar(client):
+    path = '/api/perfiles'
+    datos = dict(nomb_perfil="Perfil vendimia", temp_min=18, temp_max=26,
+                 ph_min=0, ph_max=14, cepa_id=1, bodega_id=1)
+    for campo, valor in (("ph_min", -0.01), ("ph_max", 14.01), ("brix_caida_min_dia", -1)):
+        assert client.post(path, json={**datos, campo: valor}).status_code == 422
+    creado = client.post(path, json=datos)
+    assert creado.status_code == 201
+    ident = creado.json()["id"]
+    assert client.post(path, json=datos).status_code == 409
+    ficha = f"{path}/{ident}"
+    assert client.put(ficha, json={"ph_max": 15}).status_code == 422
+    inicio = dict(cuba_id=1, perfil_id=ident, volumen_litros=500)
+    assert client.patch("/api/procesos/1/finalizar").is_success
+    primero = client.post("/api/procesos/iniciar", json=inicio).json()
+    assert client.put(ficha, json={"temp_max": 28, "expected_revision": 1}).is_success
+    lote = f"/api/procesos/{primero['id']}"
+    assert client.get(lote).json()["perfil_snapshot"]["temp_max"] == 26
+    assert client.patch(lote + "/finalizar").is_success
+    segundo = client.post("/api/procesos/iniciar", json=inicio).json()
+    assert segundo["perfil_snapshot"]["temp_max"] == 28
+    assert client.delete(ficha).is_success
+    assert client.patch(f"/api/procesos/{segundo['id']}/finalizar").is_success
+    assert client.post("/api/procesos/iniciar", json=inicio).status_code == 404
+    assert client.get(lote).json()["perfil_snapshot"]["temp_max"] == 26

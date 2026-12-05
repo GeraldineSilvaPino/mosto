@@ -1,6 +1,6 @@
 # Auditoría funcional de la plataforma MOSTO
 
-**Dictamen al 30 de noviembre de 2026.** La demostración de cinco cubas simuladas funciona. El MVP comprometido en Fase 2 sigue abierto. Tras integrar la administración de empresas, 14 de 25 historias imprescindibles tienen su flujo principal operativo. Quedan 11 con implementación o verificación pendiente (44 %). Una base precargada permite mostrar el monitor aunque falten operaciones para poner en marcha una bodega nueva. La aceptación presencial y REAL-06 quedan al final del plan.
+**Dictamen al 30 de noviembre de 2026.** Para la presentación simulada, las 25 historias imprescindibles tienen su flujo principal operativo bajo los criterios documentados. Dos historias difieren de la redacción literal de Fase 2: HU-18 conserva la versión de perfil de cada lote y HU-38 distingue °Brix directos de °Brix aparentes calibrados. El porcentaje mide historias Must con flujo operativo. La aceptación académica, la prueba en sala con teléfono y la comprobación física de REAL-06 continúan pendientes. Las historias Should y Could conservan sus estados en la matriz.
 
 ## Cómo se revisó
 
@@ -42,36 +42,36 @@ Se contrastaron las diez épicas con rutas de API, esquemas, pantallas y ensayos
 | HU-07 · Registrar cubas | Must | Operativa | El operador registra una cuba desde el monitor. La API conserva los siete campos y rechaza duplicados en la bodega, materiales inexistentes, capacidad inválida y destinos sin permiso. | CP-06 |
 | HU-08 · Cambiar el estado operativo de una cuba | Must | Operativa | El operador cambia el estado de la cuba. Un lote abierto impide enviarla a mantención o fuera de servicio. Los tres cierres la liberan. | CP-06 |
 | HU-09 · Listar y filtrar cubas | Should | Parcial | Monitor. Filtros térmicos y de cepa. Faltan filtros de sector y estado operativo por bodega, y verificar material y equipos en el listado. | CP-07 |
-| HU-10 · Registrar un dispositivo | Must | Parcial | Dispositivos. Registro por MAC y modelo del catálogo. El alta fija el estado activo y deja firmware vacío. Incorporar ambos campos al alta. | CP-08 |
-| HU-11 · Asignar un dispositivo a una cuba | Must | Parcial | Dispositivos. Se valida la empresa. Vincular cierra automáticamente la asignación anterior. El requisito pide rechazar una segunda y un equipo inactivo o en mantención. | CP-09 |
-| HU-12 · Desasignar un dispositivo conservando el historial | Must | Operativa | Dispositivos. Desvincular fecha el fin y conserva la fila histórica. Verificar en una reasignación que las lecturas anteriores siguen con el lote original. | CP-09 |
-| HU-13 · Cambiar el estado de un dispositivo | Should | Pendiente | Dispositivos. Falta editar estado y firmware. Al confirmar una baja con asignación vigente debe cerrarse su intervalo en la misma transacción. | CP-28 |
-| HU-14 · Ver la salud de un dispositivo | Should | Parcial | Dispositivos. Hay conexión, batería y señal según disponibilidad. Verificar voltaje, hora y destaque de batería baja con un reporte controlado. | CP-18 |
-| HU-15 · Gestionar perfiles de fermentación por variedad | Must | Operativa | Perfiles. Creación, edición, archivo y validación por bodega. Repetir nombre en la misma cepa y ensayar límites de pH y selección tras archivar. | CP-10 |
-| HU-16 · Consultar los catálogos de referencia | Must | Parcial | Catálogos. Cepas, materiales y modelos tienen GET. Usuarios define las opciones de rol en el cliente. Falta acreditar unicidad de cada catálogo y mantenimiento por plataforma. | CP-05 |
+| HU-10 · Registrar un dispositivo | Must | Operativa | El alta asocia la MAC a la empresa y guarda modelo de catálogo, tipo, firmware y estado. Se rechaza un identificador duplicado. | CP-08 |
+| HU-11 · Asignar un dispositivo a una cuba | Must | Operativa | Un equipo activo y libre puede asignarse a una cuba autorizada. Una segunda solicitud recibe conflicto y conserva la primera asignación. | CP-09 |
+| HU-12 · Desasignar un dispositivo conservando el historial | Must | Operativa | Desvincular registra el término del intervalo. Una lectura tardía anterior a la reasignación conserva el lote original. | CP-09 |
+| HU-13 · Cambiar el estado de un dispositivo | Should | Operativa | El operador actualiza firmware y estado. Si hay una asignación debe confirmar su cierre al pasar a inactivo o mantención. La confirmación identifica el intervalo vigente. | CP-28 |
+| HU-14 · Ver la salud de un dispositivo | Should | Operativa | La ficha muestra hora del reporte, red, RSSI, voltaje y porcentaje de batería. Firefox comprobó una batería simulada al 18 % en la lista de equipos por revisar. | CP-18 |
+| HU-15 · Gestionar perfiles de fermentación por variedad | Must | Operativa | Se comprueban el nombre único por variedad y bodega, el rango de pH entre 0 y 14, el archivo y la conservación de perfiles aplicados. | CP-10 |
+| HU-16 · Consultar los catálogos de referencia | Must | Operativa | Las empresas consultan cepas, materiales, modelos y roles. El administrador de plataforma crea y edita las referencias. La base controla la unicidad, incluso en modelos sin marca o versión. El código de un rol existente es permanente. | CP-05 |
 | HU-17 · Definir umbrales específicos de una fermentación | Should | Operativa | Perfiles. Ajustes autorizados, auditados y heredados por lote. Comprobar que cambiar solo un máximo conserva los demás valores. | CP-22 |
-| HU-18 · Consultar los umbrales vigentes de una fermentación | Must | Parcial | Perfiles. Se muestran valores efectivos. En Fase 3 se congela el perfil al iniciar. Fase 2 pide efecto inmediato al editar el perfil base. Acordar y documentar cuál criterio se acepta. | CP-14 |
+| HU-18 · Consultar los umbrales vigentes de una fermentación | Must | Operativa | Operativa con el criterio de presentación. Los lotes nuevos toman la nueva versión. Cada lote iniciado conserva su perfil y admite ajustes auditados. Los lotes antiguos sin instantánea se identifican como históricos sin versión acreditada. | CP-14 |
 | HU-19 · Iniciar una fermentación | Must | Operativa | El operador elige un perfil activo de la bodega. El servicio valida capacidad y duración de 3 a 45 días y conserva el objetivo de 0 °Brix. El lote iniciado ocupa la cuba. | CP-12 |
 | HU-20 · Finalizar, detener o cancelar una fermentación | Must | Operativa | El cierre guarda resultado, fecha y datos de cierre ingresados. Una detención nueva o cancelación libera la cuba. Los lotes detenidos antiguos sin fecha conservan la reserva hasta que el operador registra su cierre. | CP-13 |
-| HU-21 · Consultar fermentaciones en curso e historial | Must | Parcial | Historial. Se listan lotes y detalles. Probar filtros combinados de estado, cuba, variedad y fechas con dos bodegas. Los selectores todavía cargan el listado completo. | CP-14 |
+| HU-21 · Consultar fermentaciones en curso e historial | Must | Operativa | El historial paginado permite combinar bodega, cuba, variedad, estado y fechas de inicio. Cada fila identifica el lote, perfil, volumen y fechas. Abrir una fila conserva el acceso a comparación y bitácora. | CP-14 |
 | HU-22 · Ver detalle y progreso de una fermentación | Should | Parcial | Detalle. Hay curva, últimos valores y cinética. Contrastar objetivo, avance, caída diaria y días restantes contra un lote con referencias conocidas. | CP-24 |
 | HU-23 · Recibir las lecturas de los dispositivos | Must | Operativa | Telemetría. Contrato v2 y emisor simulado con asignación, marcas de tiempo y control de reenvíos. Comparar aceptación de los dos tipos de nodo en la etapa física. | CP-16, CP-17 |
-| HU-24 · Recibir el estado de los dispositivos | Should | Parcial | Telemetría. Existe reporte de estado de nodo. Probar batería 0–100, RSSI no positivo y reenvío de igual fecha con el protocolo de la presentación. | CP-18 |
-| HU-25 · Monitorear una cuba en tiempo real | Must | Parcial | Monitor. Refresco y caducidad ensayados. Probar las cuatro magnitudes, límites y exclusión de canales inválidos con paquetes parciales y sin inventar valores ausentes. | CP-19 |
+| HU-24 · Recibir el estado de los dispositivos | Should | Operativa | Un nodo con credencial individual reporta hora, estado de red, voltaje, batería y señal. Se rechazan porcentajes fuera de 0–100 y RSSI positivo. Reenviar el mismo reporte conserva una sola fila y modificarlo con la misma hora devuelve conflicto. | CP-18 |
+| HU-25 · Monitorear una cuba en tiempo real | Must | Operativa | La ficha consulta la última medición válida y la hora de cada canal, y representa temperatura, °Brix, pH y densidad relativa. La curva muestra los límites vigentes de temperatura o pH. Un canal ausente deja un hueco. | CP-19 |
 | HU-26 · Invalidar una lectura errónea | Could | Pendiente | Calidad. Hay calidad por canal al ingresar y anulación de medición manual. Falta marcar y revertir una lectura telemétrica ya recibida y definir su efecto sobre incidencias históricas. | CP-30 |
-| HU-27 · Generar alertas automáticas por desviaciones | Must | Parcial | Alertas. En v2 hay episodios térmicos y regla cinética optativa. El motor antiguo contempla pH. Falta demostrar por v2 pH y caída diaria con umbral efectivo, calidad, deduplicación y recuperación. | CP-21, CP-22 |
+| HU-27 · Generar alertas automáticas por desviaciones | Must | Operativa | La telemetría v2 evalúa temperatura, pH y caída diaria de °Brix. Cada episodio conserva la medición y el límite. La comparación diaria requiere referencias válidas de la misma asignación y calibración. Se verificaron deduplicación, estado desconocido y recuperación. | CP-21, CP-22 |
 | HU-27B · Predecir el riesgo de parada de fermentación (spike de I+D) | Could | Experimental | Inferencia. Hay modelo y ensayo con datos simulados. Mantener visible su carácter experimental y separar el resultado estimado de la evidencia del sensor. | CP-25 |
-| HU-28 · Ver las alertas pendientes | Must | Parcial | Alertas. Listado, severidad, estado e incidencias abiertas. Verificar filtro de bodega e indicador de pendientes con dos bodegas y distintos permisos. | CP-23 |
+| HU-28 · Ver las alertas pendientes | Must | Operativa | La selección por bodega restringe cubas, registro, contador y métricas. Las pendientes se ordenan por severidad y fecha. Firefox verificó una segunda sede vacía y la API comprobó el aislamiento con dos empresas. | CP-23 |
 | HU-29 · Atender y resolver una alerta | Must | Operativa | Alertas. Atención y resolución auditadas con autor y nota. El recorrido de dos sesiones conserva la actuación y permite consultarla como lector. | CP-23 |
 | HU-30 · Recibir notificaciones de alertas críticas | Could | Pendiente | Notificaciones. Se guardan preferencias. Falta entrega de correo o mensaje crítico a destinatarios activos de la bodega y constancia del envío. | CP-31 |
-| HU-31 · Registrar una intervención | Must | Parcial | Bitácora. Registro firmado por sesión y vínculo con proceso. La dosis es opcional en el esquema. Validar tipo, descripción y dosis para las cinco intervenciones exigidas. | CP-15 |
-| HU-32 · Consultar la bitácora de una fermentación | Must | Parcial | Bitácora. Existe consulta por proceso y calendario. Contrastar filtro combinado de tipo y fechas, dosis y autor, con acciones de dos usuarios. | CP-15 |
+| HU-31 · Registrar una intervención | Must | Operativa | El operador registra adición de nutrientes, inoculación, control de temperatura, remontaje y trasiego. La API exige un proceso, descripción y dosis o cantidad. Firma con el usuario autenticado. | CP-15 |
+| HU-32 · Consultar la bitácora de una fermentación | Must | Operativa | Cada proceso enlaza a su bitácora con filtros de tipo y fechas. Las entradas conservan hora, autor y dosis al cerrar el lote. Se ensayó con dos personas y dos empresas. | CP-15 |
 | HU-33 · Ver las intervenciones sobre el gráfico de lecturas | Could | Pendiente | Gráficos. Hay referencias a intervenciones en evidencia. Falta acreditar marcadores seleccionables por hora con dosis y autor sobre las curvas exigidas. | CP-32 |
 | HU-34 · Consultar el historial gráfico de una fermentación | Should | Parcial | Historial. Hay curvas históricas y comparación. Falta acreditar selección de las cinco señales, zoom, límites y consulta de un año en menos de 2 s. | CP-29 |
 | HU-35 · Obtener el resumen de una fermentación cerrada | Should | Parcial | Reportes. Se consulta el proceso cerrado. Falta acreditar resumen de duración, °Brix, extremos de pH y temperatura, alertas por severidad, intervenciones y exportación PDF. | CP-29 |
 | HU-36 · Exportar lecturas a CSV | Could | Pendiente | Reportes. El CSV actual exporta incidencias y la comparación exporta evidencia JSON. Falta CSV de lecturas por proceso, fechas y validez con ámbito de empresa. | CP-32 |
 | HU-37 · Separar la información entre empresas y aplicar permisos por rol | Must | Operativa | Permisos. Pruebas con dos empresas y roles mixtos. Las pantallas filtran acciones y destinos. Repetir pruebas de ámbito al incorporar cada nueva escritura. | CP-04 |
-| HU-38 · Rechazar datos inconsistentes | Must | Parcial | Se probaron límites de duración, pertenencia, unicidad y cierres concurrentes. Queda contrastar los rangos de pH, °Brix, batería y señal en los contratos de telemetría contra CP-05 y CP-17. | CP-05, CP-17 |
+| HU-38 · Rechazar datos inconsistentes | Must | Operativa | Se mantienen las restricciones de ámbito, capacidad, fechas y concurrencia. El contrato directo rechaza pH 14,5 o 15 y °Brix −1 o −2 con HTTP 422. El canal aparente de v2 aplica su calibración, con evidencia separada de la diferencia con CP-05 y CP-17. | CP-05, CP-17 |
 | HU-39 · Autenticar a los dispositivos al enviar datos | Must | Operativa en v2 | Credenciales IoT. Hay credenciales individuales y revocables. Ensayar rechazo tras rotación y comprobar configuración de los endpoints de demostración en el entorno de entrega. | CP-26 |
 | HU-40 · Soportar el crecimiento de las lecturas | Could | Sin acreditar | Rendimiento. Hay paginación y pruebas de consultas. Falta ensayo de 10 nodos por minuto durante un año equivalente (5,2 millones de lecturas), panel bajo 2 s y política de archivo. | CP-33 |
 
@@ -85,10 +85,10 @@ Se contrastaron las diez épicas con rutas de API, esquemas, pantallas y ensayos
 | 6 · integrado | codex/revision-ciclo-cuba | HU-08, 19, 20 y parte de 38. Iniciar con datos válidos, finalizar, detener o cancelar lotes distintos, conservar datos y reutilizar la cuba. Probar concurrencia y migración. |
 | 7 · integrado | codex/revision-bodegas-roles | HU-03 y 06. Crear dos bodegas, asignar y retirar un rol por bodega. Comprobar el acceso con sesiones distintas. |
 | 8 · integrado | codex/revision-clientes | HU-02. Alta y ciclo de empresa por administrador de plataforma, con pruebas de aislamiento y reactivación. |
-| 9 | codex/revision-dispositivos | HU-10, 11, 12, 13 y 16. Firmware, estado, catálogos y asignación histórica. Bloquear una segunda asignación implícita. |
-| 10 | codex/revision-alertas-umbrales | HU-15, 18, 23, 25 y 27–29. Acordar vigencia del perfil y probar canales y alertas en v2 con señales sintéticas controladas. |
-| 11 | codex/revision-bitacora-historial | HU-21, 31 y 32. Filtros combinados y dosis de las intervenciones. Verificar trazabilidad en proceso cerrado. |
-| 12 | codex/revision-aceptacion | Completar los criterios Must restantes de la matriz con navegador y PostgreSQL. Registrar entorno, fecha, resultados y cualquier cambio aceptado de alcance. Priorizar después los Should y Could abiertos por valor para la defensa. |
+| 9 · integrado | codex/revision-dispositivos | HU-10, 11, 12, 13 y 16. Firmware, estado, catálogos y asignación histórica. Bloquear una segunda asignación implícita. |
+| 10 · integrado | codex/revision-alertas-umbrales | HU-15, 18, 23, 25 y 27–29. Acordar vigencia del perfil y probar canales y alertas en v2 con señales sintéticas controladas. |
+| 11 · integrado | codex/revision-bitacora-historial | HU-21, 31 y 32. Filtros combinados y dosis de las intervenciones. Verificar trazabilidad en proceso cerrado. |
+| 12 · integrado | codex/revision-aceptacion | Completar los criterios Must restantes de la matriz con navegador y PostgreSQL. Registrar entorno, fecha, resultados y cualquier cambio aceptado de alcance. Priorizar después los Should y Could abiertos por valor para la defensa. |
 | 13 | codex/revision-sala | Repetir el guion en la red del recinto con teléfono y una segunda persona. Registrar acceso, pérdida de conexión y recuperación. |
 | 14 · último | codex/mvp-sensores | REAL-06. Contrastar instrumento, recibo y web, desconectar y reconectar. Acreditar cada canal con su calibración y hora. |
 
@@ -134,6 +134,47 @@ La suspensión conserva bodegas, usuarios e historial y deniega las siguientes p
 
 **Para la instalación.** Desde el directorio backend y con la base de destino configurada, el responsable de despliegue puede ejecutar `python -m scripts.crear_admin_plataforma --nombre "Administración" --correo correo@dominio.cl` con su correo real. El comando solicita la contraseña sin mostrarla. Rechaza correos en uso y conserva los privilegios de las cuentas existentes.
 
-**Avance funcional actualizado.** De las 25 historias imprescindibles, 14 tienen su flujo principal operativo y 11 siguen parciales. El siguiente bloque cubre firmware, estado y asignaciones de dispositivos. El equipo físico se conecta en el último hito.
+**Corte anterior, tras administración de empresas.** De las 25 historias imprescindibles, 14 tienen su flujo principal operativo y 11 siguen parciales. El siguiente bloque cubre firmware, estado y asignaciones de dispositivos. El equipo físico se conecta en el último hito.
 
 **Verificación del 30 de noviembre.** En Firefox se registró una empresa con su primer administrador, se suspendió desde una segunda sesión y se comprobó el bloqueo del acceso ya abierto y del nuevo inicio de sesión. Al reactivarla, el administrador recuperó su bodega. En SQLite pasaron 385 pruebas y se omitieron 18. En PostgreSQL pasaron las 30 pruebas seleccionadas de acceso y empresas.
+
+
+## Inventario y catálogos (HU-10 a HU-13 y HU-16)
+
+En Firefox, un operador registró un dispositivo con firmware 1.2.0, lo asignó a una cuba de ensayo y lo pasó a mantención con firmware 1.3.0. La ficha confirmó la liberación de la cuba. La API rechazó una segunda asignación y una confirmación que apuntaba a otro intervalo. Una lectura tardía conserva el proceso correspondiente a la hora de la observación.
+
+En Empresas cliente, la cuenta de plataforma registró un material desde Gestionar catálogos. Las pruebas cubren también cepas, modelos y roles, intentos de escritura desde una empresa y valores duplicados. La migración 0012 señala los identificadores que requieren revisión si encuentra duplicados antiguos. Pasaron 390 pruebas en SQLite, con 18 omitidas, y las 54 pruebas seleccionadas de migraciones, acceso, catálogos y empresas en PostgreSQL 18.4. Vue compiló para producción y el recorrido de Firefox terminó correctamente.
+
+**Decisión para la presentación sobre HU-18.** Editar el perfil base afecta a los lotes que se inicien después. Cada lote en curso conserva su versión inicial y admite ajustes explícitos, con autor y hora de vigencia. Fase 2 pedía propagar de inmediato los cambios del perfil base. El criterio elegido conserva el límite que permite explicar cada alerta histórica.
+
+
+## Alertas, umbrales y lecturas (sección 10)
+
+Se ensayaron dos lotes sucesivos con máximos de 26 y 28 °C. Archivar el perfil impidió seleccionarlo de nuevo y conservó el máximo original del primer lote. El cambio de alcance de HU-18 se aplica al guion de presentación. La aceptación académica de la diferencia con Fase 2 corresponde a la evaluación final.
+
+La prueba de cuatro canales envió una densidad de 1,085 SG y, después, un paquete sin densidad y con temperatura inválida. La ficha conservó la fecha de cada medición válida y el histórico mostró los huecos. Otra observación de pH recuperó la señal sin resolver la alerta del operador. La alerta diaria de °Brix conserva los dos identificadores de mensaje y el límite del perfil. La regla compara dos extremos separados por 24 horas, con hasta cinco minutos de tolerancia hacia atrás, y normaliza la caída por el tiempo transcurrido. La regla cinética experimental sigue siendo independiente.
+
+En SQLite pasaron 393 pruebas y se omitieron 18. La compilación Vue y el recorrido de Firefox, incluida la consulta de densidad sin datos y el cambio de bodega, terminaron correctamente. [Prueba de los cuatro canales](../tests/test_telemetry_v2.py) · [Versiones de perfil](../tests/test_profile_versions.py) · [Filtros y aislamiento](../tests/test_access.py).
+
+**Corte tras la sección 10.** Quedan HU-21, HU-31, HU-32 y HU-38. Las cuatro representan el 16 % de las 25 historias Must. El ensayo presencial y los sensores físicos tienen sus propios hitos de aceptación.
+
+
+## Historial y bitácora (sección 11)
+
+En Firefox, el operador abrió el proceso SIM-03, siguió el enlace a su bitácora, registró un remontaje de 50 L y volvió a encontrarlo tras recargar y filtrar por tipo. En API, dos cuentas firmaron remontajes distintos. Tras cerrar el proceso se recuperaron ambos, en orden y con sus dosis e identidades, y se rechazó la consulta de datos de la otra empresa. El listado y la selección de referencias solicitan 20 procesos por página. Las fechas se aplican al inicio de la fermentación y, en la bitácora, al registro de la intervención.
+
+Las pruebas seleccionadas pasaron en SQLite (51 aprobadas, una omitida) y PostgreSQL (44 aprobadas). [Filtros, dosis y autor](../tests/test_process_pagination.py) · [Recorrido de navegador](../../frontend/tests/recorrido_mvp.py). La suite completa de la sección 10 había pasado en PostgreSQL con 410 aprobadas y una omitida.
+
+
+## Aceptación local (sección 12)
+
+El ensayo utilizó cinco cubas simuladas y una base temporal. Un nodo envió un reporte con 18 % de batería, 3,48 V, −72 dBm y estado de red «conectado». Firefox abrió el equipo desde el inventario y comprobó los valores. En API, el mismo reporte reenviado devolvió su identificador original. Un reporte distinto con igual fecha devolvió conflicto. Un token de otra máquina, una batería de 101 % y una señal positiva fueron rechazados.
+
+**Criterio de °Brix para la presentación.** En la entrada directa, pH fuera de 0–14 y °Brix fuera de 0–100 reciben HTTP 422. En v2, un valor aparente negativo que discrepa de la calibración se conserva como diagnóstico y se excluye del gráfico. Se probó también −2 °Bx respaldado por la curva de calibración de ensayo. El sistema conserva ese valor como aparente. Esta distinción, ya prevista en [Migraciones y PostgreSQL](MIGRACIONES_Y_POSTGRESQL.md), difiere del rechazo incondicional de negativos que figura en los casos de Fase 2. La calibración usada en esta prueba es una muestra de software.
+
+**Pendiente de aceptación externa.** En la sala, anotar red, hora, equipo, usuario y resultado de pérdida y recuperación de conexión con un teléfono real y una segunda persona. Después, para REAL-06, contrastar temperatura del instrumento de referencia, recibo v2 y ficha de cuba. Registrar la unidad, la hora y la reconexión. El [guion de sala y banco](CIERRE_MVP.md) detalla ambos recorridos.
+
+Para las mejoras opcionales de la defensa, se priorizaron salud y estado de los dispositivos (HU-14 y HU-24), que comparten el reporte del nodo y se pueden mostrar en la misma pantalla de inventario. Entre las opciones restantes están el perfil personal, filtros adicionales del monitor, reportes y exportaciones. Su alcance individual figura en la matriz.
+
+
+**Resultado del ensayo local del 30 de noviembre.** En la suite completa pasaron 395 pruebas de SQLite con 18 omitidas y 412 de PostgreSQL 18.4 con una omitida. Vue compiló para producción y Firefox completó el recorrido con cuentas de plataforma, administración, operación y lectura. En una repetición específica se verificó que la recuperación de historial simulado conserva también la densidad enviada. [Telemetría y validación](../tests/test_telemetry_v2.py) · [Recuperación histórica](../tests/test_simulation.py) · [Recorrido de Firefox](../../frontend/tests/recorrido_mvp.py).

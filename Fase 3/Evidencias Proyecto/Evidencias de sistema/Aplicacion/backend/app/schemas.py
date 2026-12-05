@@ -25,9 +25,9 @@ class TelemetriaESP32In(BaseModel):
     temperatura_ambiente: Optional[float] = Field(None, example=21.20, description="Temperatura ambiental en °C (DHT22)")
     humedad_ambiente: Optional[float] = Field(None, example=65.0, description="Humedad relativa en % (DHT22)")
     voltaje_ph: Optional[float] = Field(None, example=2.45, description="Voltaje PO de sonda PH-4502C para calibrar")
-    ph: Optional[float] = Field(None, example=3.45, description="pH directo si el sensor ya viene calibrado")
-    bateria_voltaje: Optional[float] = Field(None, example=3.92, description="Voltaje batería Li-Po (V)")
-    rssi: Optional[int] = Field(None, example=-68, description="Intensidad de señal Wi-Fi en dBm")
+    ph: Optional[float] = Field(None, ge=0, le=14, example=3.45, description="pH directo si el sensor ya viene calibrado")
+    bateria_voltaje: Optional[float] = Field(None, ge=0, le=99.99, example=3.92, description="Voltaje batería Li-Po (V)")
+    rssi: Optional[int] = Field(None, ge=-32768, le=0, example=-68, description="Intensidad de señal Wi-Fi en dBm")
 
 
 class TelemetriaESP8266In(BaseModel):
@@ -43,10 +43,10 @@ class TelemetriaESP8266In(BaseModel):
     ay: Optional[float] = Field(None, example=0.680, description="Aceleración en Y (g)")
     az: Optional[float] = Field(None, example=0.730, description="Aceleración en Z (g)")
     temp_vino: Optional[float] = Field(None, example=18.30, description="Temperatura interna del flotador (°C)")
-    brix: Optional[float] = Field(None, example=22.50, description="°Brix directo si el nodo ya lo calculó")
+    brix: Optional[float] = Field(None, ge=0, le=100, example=22.50, description="°Brix directo si el nodo ya lo calculó")
     densidad_sg: Optional[float] = Field(None, example=1.0940, description="Gravedad específica directa (SG)")
-    bateria_voltaje: Optional[float] = Field(None, example=3.85, description="Voltaje batería Li-Po (V)")
-    rssi: Optional[int] = Field(None, example=-72, description="Intensidad de señal Wi-Fi en dBm")
+    bateria_voltaje: Optional[float] = Field(None, ge=0, le=99.99, example=3.85, description="Voltaje batería Li-Po (V)")
+    rssi: Optional[int] = Field(None, ge=-32768, le=0, example=-72, description="Intensidad de señal Wi-Fi en dBm")
 
 
 class TelemetriaProcesadaOut(BaseModel):
@@ -152,6 +152,9 @@ class CubaOut(BaseModel):
     # Métricas en tiempo real calculadas de la última lectura
     ultima_temperatura: Optional[float] = None
     ultimos_brix: Optional[float] = None
+    mediciones_por_canal: dict = Field(default_factory=dict)
+    ph_min_perfil: Optional[float] = None
+    ph_max_perfil: Optional[float] = None
     ultimo_ph: Optional[float] = None
     ultima_lectura_timestamp: Optional[datetime] = None
 
@@ -186,6 +189,7 @@ class HistoricoCubaOut(BaseModel):
     origenes: List[Optional[str]] = []
     temperaturas_vino: List[Optional[float]]
     grados_brix: List[Optional[float]]
+    densidades_sg: List[Optional[float]] = Field(default_factory=list)
     valores_ph: List[Optional[float]]
     # Compatibilidad directa con datasets de Chart.js (CubaDetailView.vue)
     labels: List[str] = []
@@ -323,7 +327,19 @@ class DispositivoDesvincularIn(BaseModel):
     dispositivo_id: int
 
 
+EstadoDispositivo = Literal["activo", "inactivo", "mantencion"]
+
+
+class DispositivoEdicionIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    estado: EstadoDispositivo
+    firmware: Optional[str] = Field(max_length=50)
+    confirmar_asignacion_id: Optional[int] = Field(None, gt=0)
+
+
 class DispositivoOut(BaseModel):
+    estado: EstadoDispositivo
+    asignacion_id: Optional[int] = None
     id: int
     code: str
     name: str
@@ -339,7 +355,10 @@ class DispositivoOut(BaseModel):
     signalRssi: Optional[int] = None
     signalQuality: Optional[str] = None
     powerSource: Optional[str] = "mains"
-    batteryLevel: Optional[int] = 100
+    batteryLevel: Optional[int] = None
+    batteryVoltage: Optional[float] = None
+    networkState: Optional[str] = None
+    statusObservedAt: Optional[datetime] = None
     firmware: Optional[str] = "v2.4.1"
     lastTelemetry: Optional[str] = None
     ultima_conexion: Optional[datetime] = None
@@ -355,14 +374,14 @@ class DispositivoOut(BaseModel):
 # ==========================================
 
 class PerfilCreateIn(BaseModel):
-    model_config = {"allow_inf_nan": False}
+    model_config = {"allow_inf_nan": False, "str_strip_whitespace": True}
     """Payload de entrada para creación de un perfil de fermentación."""
     nomb_perfil: str = Field(..., min_length=2, max_length=100, example="Tinto Robusto & Guarda", description="Nombre descriptivo del perfil")
     temp_min: float = Field(..., example=18.0, description="Temperatura mínima óptima en °C")
     temp_max: float = Field(..., example=28.0, description="Temperatura máxima óptima en °C")
-    ph_min: Optional[float] = Field(3.20, example=3.20, description="pH mínimo aceptable")
-    ph_max: Optional[float] = Field(3.80, example=3.80, description="pH máximo aceptable")
-    brix_caida_min_dia: Optional[float] = Field(1.50, example=1.50, description="Caída mínima diaria esperada en °Brix")
+    ph_min: Optional[float] = Field(3.20, ge=0, le=14, example=3.20, description="pH mínimo aceptable")
+    ph_max: Optional[float] = Field(3.80, ge=0, le=14, example=3.80, description="pH máximo aceptable")
+    brix_caida_min_dia: Optional[float] = Field(1.50, ge=0, example=1.50, description="Caída mínima diaria esperada en °Brix")
     cepa_id: int = Field(..., example=1, description="ID de la cepa vinífera asociada")
     bodega_id: int = Field(..., example=1, description="ID de la bodega")
     activo: Optional[bool] = Field(True, description="Indica si el perfil está habilitado para ser asignado")
@@ -377,15 +396,15 @@ class PerfilCreateIn(BaseModel):
 
 
 class PerfilUpdateIn(BaseModel):
-    model_config = {"allow_inf_nan": False}
+    model_config = {"allow_inf_nan": False, "str_strip_whitespace": True}
     expected_revision: Optional[int] = Field(None, ge=1)
     """Payload de entrada para modificación parcial o total de un perfil de fermentación."""
     nomb_perfil: Optional[str] = Field(None, min_length=2, max_length=100, example="Tinto Robusto & Guarda Modificado")
     temp_min: Optional[float] = Field(None, example=19.0, description="Temperatura mínima óptima en °C")
     temp_max: Optional[float] = Field(None, example=27.5, description="Temperatura máxima óptima en °C")
-    ph_min: Optional[float] = Field(None, example=3.10, description="pH mínimo aceptable")
-    ph_max: Optional[float] = Field(None, example=3.70, description="pH máximo aceptable")
-    brix_caida_min_dia: Optional[float] = Field(None, example=1.80, description="Caída diaria esperada de azúcar")
+    ph_min: Optional[float] = Field(None, ge=0, le=14, example=3.10, description="pH mínimo aceptable")
+    ph_max: Optional[float] = Field(None, ge=0, le=14, example=3.70, description="pH máximo aceptable")
+    brix_caida_min_dia: Optional[float] = Field(None, ge=0, example=1.80, description="Caída diaria esperada de azúcar")
     cepa_id: Optional[int] = Field(None, example=1)
     bodega_id: Optional[int] = Field(None, example=1)
     activo: Optional[bool] = Field(None, example=True)
@@ -556,14 +575,27 @@ class AmpliacionCuotaIn(BaseModel):
 # 10. DTOs PARA BITÁCORA ENOLÓGICA (Módulo 4)
 # ==========================================
 
+TIPOS_INTERVENCION_BODEGA = {"adicion_nutrientes", "inoculacion_levadura", "control_temperatura", "remontaje", "trasiego"}
+
+
 class BitacoraCreateIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
     alerta_id: Optional[int] = Field(default=None, gt=0)
     fermentacion_id: Optional[int] = Field(default=None, gt=0)
     type: str = Field(..., example="nota") # nota | alerta | config | lectura
     cuba: Optional[str] = Field("general", example="cuba-01")
     message: str = Field(..., min_length=2, example="Remontaje realizado.")
     author: Optional[str] = Field("Sistema", example="María González")
-    dosis: Optional[str] = Field(None, example="35 mg/L")
+    dosis: Optional[str] = Field(None, max_length=100, example="35 mg/L")
+
+    @model_validator(mode="after")
+    def validar_intervencion(self):
+        self.type = self.type.lower()
+        if self.type not in {"nota", "alerta", "config", "lectura"} | TIPOS_INTERVENCION_BODEGA:
+            raise ValueError("Selecciona un tipo de entrada del catálogo de bitácora")
+        if self.type in TIPOS_INTERVENCION_BODEGA and not self.dosis:
+            raise ValueError("Indica la dosis o cantidad aplicada")
+        return self
 
 
 class BitacoraOut(BaseModel):
@@ -586,10 +618,13 @@ class BitacoraOut(BaseModel):
 # ==========================================
 
 class DispositivoCreateIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    firmware: Optional[str] = Field(None, max_length=50)
+    estado: EstadoDispositivo = "activo"
     modelId: Optional[int] = Field(None, gt=0)
     code: str = Field(..., example="ESP32-CB05-TEMP")
     name: str = Field(..., example="Nodo Térmico Cuba 05")
-    mac: str = Field(..., example="24:6F:28:AB:CD:EF")
+    mac: str = Field(..., pattern=r"^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$", example="24:6F:28:AB:CD:EF")
     model: Optional[str] = Field("ESP32-WROOM-32D", example="ESP32-WROOM-32D")
     sensorType: str = Field(..., example="DS18B20") # DS18B20 | MPU-6050 | PH-4502C | DUAL
     cubaId: Optional[Any] = Field(None, example=1)

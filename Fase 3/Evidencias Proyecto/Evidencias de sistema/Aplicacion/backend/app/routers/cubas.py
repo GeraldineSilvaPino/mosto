@@ -155,6 +155,7 @@ def _mapear_cuba_out(
     temp_max = None
     dia_ferm = None
 
+    applied = {}
     if proceso_activo:
         if proceso_activo.perfil:
             applied = ajuste.configuracion if ajuste else effective_profile(proceso_activo, proceso_activo.perfil)
@@ -196,6 +197,7 @@ def _mapear_cuba_out(
         fecha_estimada_fin=aware(fin) if fin else None,
         nombre_perfil_aplicado=nombre_perfil,
         origen_ultima_lectura=ultima_lectura.origen_dato if ultima_lectura else None,
+        ph_min_perfil=applied.get("ph_min"), ph_max_perfil=applied.get("ph_max"),
         temp_min_perfil=temp_min,
         temp_max_perfil=temp_max,
         
@@ -211,11 +213,32 @@ def _mapear_cuba_out(
     )
 
 
+def _lectura_utilizable():
+    # V2 conserva por separado los canales buenos de un paquete parcial.
+    return or_(LecturaTelemetria.lectura_valida.is_(True),
+               LecturaTelemetria.origen_dato.in_(("v2_fisico", "v2_simulado")))
+
+
+def _ultimas_por_canal(db, proceso_id, corte):
+    lectura = LecturaTelemetria
+    canales = {}
+    for canal in ("temp_mosto", "brix", "ph", "densidad_sg"):
+        columna = getattr(lectura, canal)
+        fila = db.query(columna, lectura.timestamp, lectura.origen_dato).filter(
+            lectura.fermentacion_id == proceso_id, lectura.timestamp <= corte,
+            _lectura_utilizable(), columna.isnot(None)
+        ).order_by(lectura.timestamp.desc(), lectura.id.desc()).first()
+        if fila:
+            canales[canal] = {"valor": float(fila[0]), "fecha": aware(fila.timestamp),
+                              "origen": fila.origen_dato}
+    return canales
+
+
 def _consultar_cubas(db: Session, *, incluir_prediccion: bool, cuba_id: Optional[int] = None):
     corte = utc_now()
     ultima_id = (select(LecturaTelemetria.id)
         .where(LecturaTelemetria.fermentacion_id == ProcesoFermentacion.id,
-               LecturaTelemetria.timestamp <= corte)
+               LecturaTelemetria.timestamp <= corte, _lectura_utilizable())
         .order_by(LecturaTelemetria.timestamp.desc(), LecturaTelemetria.id.desc())
         .limit(1).correlate(ProcesoFermentacion).scalar_subquery())
     ajuste_id = (select(AjustePerfilProceso.id)
@@ -243,7 +266,10 @@ def _consultar_cubas(db: Session, *, incluir_prediccion: bool, cuba_id: Optional
     for fila in consulta.all():
         cuba, proceso, lectura, ajuste = fila[:4]
         pred = _calcular_prediccion_ml(db, proceso, fila.tiene_mensajes) if incluir_prediccion and proceso else None
-        resultado.append(_mapear_cuba_out(cuba, proceso, lectura, pred, ajuste))
+        ficha = _mapear_cuba_out(cuba, proceso, lectura, pred, ajuste)
+        if proceso and cuba_id is not None:
+            ficha.mediciones_por_canal = _ultimas_por_canal(db, proceso.id, corte)
+        resultado.append(ficha)
     return resultado
 
 
@@ -353,13 +379,13 @@ def obtener_historico_cuba(
     # Filtrar por proceso activo y ventana temporal solicitada
     observed = func.coalesce(MensajeTelemetria.observado_en, LecturaTelemetria.timestamp)
     rows = db.query(observed.label("timestamp"), LecturaTelemetria.temp_mosto,
-                    LecturaTelemetria.brix, LecturaTelemetria.ph, LecturaTelemetria.origen_dato).outerjoin(
+                    LecturaTelemetria.brix, LecturaTelemetria.ph, LecturaTelemetria.densidad_sg, LecturaTelemetria.origen_dato).outerjoin(
         MensajeTelemetria, MensajeTelemetria.lectura_id == LecturaTelemetria.id).filter(
         LecturaTelemetria.fermentacion_id == proceso_activo.id, observed >= desde_tiempo, observed <= hasta_tiempo)
     available = MensajeTelemetria.recibido_en <= cutoff
     if as_of is None and clock is None:
         available = or_(available, MensajeTelemetria.id.is_(None))
-    lecturas = rows.filter(available).order_by(observed.desc(), LecturaTelemetria.id.desc()).limit(10001).all()
+    lecturas = rows.filter(available, _lectura_utilizable()).order_by(observed.desc(), LecturaTelemetria.id.desc()).limit(10001).all()
 
     # Enough for the full seven-day v2 window (2016 samples). Higher-rate legacy
     # history is bounded explicitly, without silently pretending it is complete.
@@ -390,6 +416,7 @@ def obtener_historico_cuba(
         temperaturas_vino=temp_list,
         grados_brix=brix_list,
         valores_ph=ph_list,
+        densidades_sg=[float(l.densidad_sg) if l.densidad_sg is not None else None for l in lecturas],
         labels=labels_list,
         truncated=truncated,
         temp=temp_list,

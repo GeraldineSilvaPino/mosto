@@ -383,3 +383,45 @@ def test_new_location_preserves_company_admins_and_other_grants(client, tenants)
     as_user(client, 1)
     assert client.get(f"/api/bodegas/{new_id}").status_code == 404
     assert client.get("/api/cubas/1").status_code == 200
+
+
+def test_maintenance_requires_confirmation_and_keeps_interval(client, tenants):
+    as_user(client, tenants["member"])
+    payload = dict(code="Equipo", name="Nodo", sensorType="DUAL", modelId=1, mac="02:02:02:10:11:12",
+                   estado="inactivo", firmware="1.0")
+    assert client.post("/api/dispositivos", json=dict(payload, cubaId=1)).status_code == 409
+    created = client.post("/api/dispositivos", json=payload)
+    assert created.status_code == 201 and created.json()["firmware"] == "1.0"
+    ident = created.json()["id"]
+    url = f"/api/dispositivos/{ident}"
+    pair = dict(dispositivo_id=ident, cuba_id=1)
+    assert client.post("/api/dispositivos/vincular", json=pair).status_code == 409
+    assert client.patch(url, json=dict(estado="activo", firmware="2.0")).status_code == 200
+    linked = client.post("/api/dispositivos/vincular", json=pair)
+    assert linked.status_code == 200
+    assignment = linked.json()["asignacion_id"]
+    assert client.post("/api/dispositivos/vincular", json={**pair, "cuba_id": 2}).status_code == 409
+    change = dict(estado="mantencion", firmware="2.1")
+    for confirmation in (None, assignment + 1):
+        assert client.patch(url, json=dict(change, confirmar_asignacion_id=confirmation)).status_code == 409
+    current = client.get(url).json()
+    assert current["estado"] == "activo" and current["firmware"] == "2.0" and current["asignacion_id"] == assignment
+    changed = client.patch(url, json=dict(change, confirmar_asignacion_id=assignment))
+    assert changed.status_code == 200
+    assert changed.json()["assignedCubaId"] is None and changed.json()["estado"] == "mantencion"
+    assert client.post("/api/dispositivos/vincular", json=pair).status_code == 409
+    foreign = tenants["foreign"]["device"]
+    assert client.patch(f"/api/dispositivos/{foreign}", json=change).status_code == 404
+    with SessionLocal() as db:
+        row = db.get(m.AsignacionDispositivo, assignment)
+        assert row.cuba_id == 1 and not row.activo and row.desasignado_en > row.asignado_en
+
+
+def test_alertas_y_contador_por_bodega(client, tenants):
+    for ref, esperado in ((tenants["second"], 1), (tenants["foreign"], 0)):
+        params = {"bodega_id": ref["warehouse"], "estado": "pendiente"}
+        filas = client.get("/api/alertas", params=params).json()
+        assert len(filas) == esperado
+        assert all(fila["bodega_id"] == ref["warehouse"] for fila in filas)
+        assert client.get("/api/alertas/metricas", params=params).json()["total_alertas"] == esperado
+        assert client.get("/api/alertas", params={**params, "cuba_id": 1}).json() == []

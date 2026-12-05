@@ -61,7 +61,7 @@ def accepted(message, duplicate=False):
         observed_at=aware(message.observado_en), received_at=aware(message.recibido_en),
         temperature_c={"value": message.temperatura, "quality": message.calidad_temperatura},
         brix_apparent={"value": message.brix, "quality": message.calidad_brix},
-        ph=message.payload.get("ph"),
+        ph=message.payload.get("ph"), density_sg=message.payload.get("density_sg"),
         out_of_order=message.fuera_de_orden, delayed=message.retrasado,
         diagnostics=message.diagnosticos)
 
@@ -122,6 +122,8 @@ def _validate_trajectory_sample(spec, payload):
 
 def payload_identity(payload):
     raw = payload.model_dump(mode="json")
+    if payload.density_sg is None:
+        raw.pop("density_sg")
     if payload.ph is None:
         raw.pop("ph")  # Preserve hashes and retries of packets created before pH support.
     digest = hashlib.sha256(json.dumps(raw, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
@@ -210,7 +212,7 @@ def ingest(db, payload, token):
     reading = m.LecturaTelemetria(
         dispositivo_id=device.id, fermentacion_id=process.id, timestamp=effective_at,
         reloj_calibracion_id=calibration.id if clock else None,
-        temp_mosto=temperature, brix=brix, temp_ambiente=None, ph=payload.ph, densidad_sg=None,
+        temp_mosto=temperature, brix=brix, temp_ambiente=None, ph=payload.ph, densidad_sg=payload.density_sg,
         origen_dato="v2_" + device.origen, lectura_valida=tq == "good" and bq == "good")
     try:
         db.add(reading)
@@ -226,6 +228,8 @@ def ingest(db, payload, token):
         db.flush()
         from app.services.episodes import evaluate_thermal
         evaluate_thermal(db, process, message)
+        from app.services.profile_episodes import evaluate_profile_channels
+        evaluate_profile_channels(db, process, message, effective_at)
         from app.services.kinetic_episodes import evaluate_kinetic
         evaluate_kinetic(db, process, message)
         device.ultima_recepcion = received_at

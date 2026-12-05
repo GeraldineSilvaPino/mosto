@@ -210,6 +210,7 @@ def test_late_out_of_order_reading_and_boot_restart(client, packet):
 
 
 def test_measurement_is_attributed_to_old_assignment_after_reassignment(client, packet):
+    assert client.post("/api/dispositivos/desvincular", json={"dispositivo_id": 1}).status_code == 200
     assert client.post("/api/dispositivos/vincular", json={"dispositivo_id": 1, "cuba_id": 2}).status_code == 200
     response = send(client, packet)
     assert response.status_code == 201 and response.json()["process_id"] == 1
@@ -221,6 +222,7 @@ def test_measurement_is_attributed_to_old_assignment_after_reassignment(client, 
 def test_process_cannot_mix_physical_and_simulated_sources(client, packet):
     assert send(client, packet).status_code == 201
     credential, calibration = provision(client, device=2, source="simulado")
+    assert client.post("/api/dispositivos/desvincular", json={"dispositivo_id": 2}).status_code == 200
     assert client.post("/api/dispositivos/vincular", json={"dispositivo_id": 2, "cuba_id": 1}).status_code == 200
     body = {**packet[0], "device_id": 2, "calibration_id": calibration,
             "observed_at": datetime.now(timezone.utc).isoformat(), "tilt_degrees": None}
@@ -314,6 +316,7 @@ def test_provisioned_device_and_tank_reject_legacy_demo_injection(client, source
 
 def test_process_with_canonical_history_rejects_demo_after_device_reassignment(client, packet):
     assert send(client, packet).status_code == 201
+    assert client.post("/api/dispositivos/desvincular", json={"dispositivo_id": 1}).status_code == 200
     assert client.post("/api/dispositivos/vincular", json={"dispositivo_id": 1, "cuba_id": 2}).status_code == 200
     assert client.post("/api/cubas/1/simular-anomalia").status_code == 409
     assert client.post("/api/cubas/1/restaurar-normalidad").status_code == 409
@@ -379,3 +382,88 @@ def test_concurrent_retries_and_database_immutability(client, packet):
         with pytest.raises(IntegrityError):
             db.commit()
         db.rollback()
+
+
+def test_monitor_y_alertas_de_perfil_por_canal(client, packet, monkeypatch):
+    from app.services import telemetry_v2
+    base, _ = packet
+    start = datetime.fromisoformat(base["observed_at"])
+    def emitir(seq, momento, **canales):
+        monkeypatch.setattr(telemetry_v2, "utc_now", lambda: momento + timedelta(seconds=1))
+        payload = {**base, "sequence": seq, "observed_at": momento.isoformat(), **canales}
+        respuesta = send(client, packet, payload)
+        assert respuesta.status_code == 201, respuesta.text
+        return respuesta.json()
+
+    primero = emitir(0, start, ph=4.3, density_sg=1.085)
+    assert primero["density_sg"] == 1.085
+    emitir(2, start + timedelta(seconds=10), ph=4.5,
+           temperature_c={"quality": "invalid", "value": 200})
+    actual = client.get("/api/cubas/1").json()["mediciones_por_canal"]
+    assert actual["densidad_sg"]["valor"] == 1.085 and actual["ph"]["valor"] == 4.5
+    assert actual["temp_mosto"]["valor"] == 22
+    assert actual["ph"]["fecha"] > actual["temp_mosto"]["fecha"]
+    serie = client.get("/api/cubas/1/historico").json()
+    assert serie["densidades_sg"] == [1.085, None] and serie["temperaturas_vino"] == [22, None]
+    assert [a["tipo_alerta"] for a in client.get("/api/alertas").json()] == ["ph_alto"]
+    dia = start + timedelta(days=1)
+    emitir(3, dia, ph=3.5)
+    emitir(4, dia + timedelta(minutes=1), ph=2.8)
+    alertas = {a["tipo_alerta"]: a for a in client.get("/api/alertas").json()}
+    assert set(alertas) == {"ph_alto", "ph_bajo", "caida_brix_baja"}
+    assert alertas["ph_alto"]["estado_condicion"] == "recuperada"
+    assert alertas["ph_bajo"]["estado"] == "pendiente"
+    diaria = alertas["caida_brix_baja"]
+    assert diaria["evidencia"]["baseline_message_id"] == primero["message_id"]
+    assert diaria["evidencia"]["measured"] == 0 and diaria["evidencia"]["limit"] == 0.5
+    emitir(5, dia + timedelta(minutes=2), brix_apparent={"quality": "invalid", "value": 40})
+    assert client.get(f"/api/alertas/{diaria['id']}").json()["estado_condicion"] == "desconocida"
+    emitir(6, dia + timedelta(minutes=3), tilt_degrees=56, brix_apparent={"quality": "good", "value": 18})
+    recuperada = client.get(f"/api/alertas/{diaria['id']}").json()
+    assert recuperada["estado"] == "pendiente" and recuperada["estado_condicion"] == "recuperada"
+
+
+def test_aceptacion_estado_reenvios_y_rangos(client, packet):
+    from app.database import settings
+    body, cred = packet
+    headers = {"X-Mosto-Device-Key": cred["token"]}
+    url = "/api/v2/telemetria/estado"
+    reporte = dict(device_id=1, observed_at=body["observed_at"], battery_pct=18,
+                   battery_voltage=3.48, rssi_dbm=-72, network_state="conectado")
+    assert client.post(url, json=reporte).status_code == 401
+    assert client.post(url, json={**reporte, "device_id": 2}, headers=headers).status_code == 403
+    for campos in ({"battery_pct": -1}, {"battery_pct": 101}, {"battery_voltage": -0.01}, {"rssi_dbm": 1}):
+        assert client.post(url, json={**reporte, **campos}, headers=headers).status_code == 422
+    alta = client.post(url, json=reporte, headers=headers)
+    assert alta.status_code == 201, alta.text
+    reenvio = client.post(url, json=reporte, headers=headers)
+    assert reenvio.status_code == 200 and reenvio.json()["id"] == alta.json()["id"]
+    assert client.post(url, json={**reporte, "battery_pct": 0}, headers=headers).status_code == 409
+    ficha = client.get("/api/dispositivos/1").json()
+    assert (ficha["batteryLevel"], ficha["batteryVoltage"], ficha["signalRssi"]) == (18, 3.48, -72)
+    assert ficha["networkState"] == "conectado" and datetime.fromisoformat(ficha["statusObservedAt"]) == datetime.fromisoformat(body["observed_at"])
+    with SessionLocal() as db:
+        assert db.query(m.TelemetriaEstadoNodo).count() == 1
+    demo = {"X-Mosto-Simulator-Key": settings.simulator_key}
+    for valor in (-1, -2, 101):
+        assert client.post("/api/telemetria/flotador", headers=demo,
+                           json={"mac_address": "02:00:00:00:00:01", "brix": valor}).status_code == 422
+    for valor in (14.5, 15):
+        assert send(client, packet, {**body, "ph": valor}).status_code == 422
+        assert client.post("/api/telemetria/nodo-cuba", headers=demo, json={
+            "mac_address": "02:00:00:00:00:01", "temperatura_vino": 24, "ph": valor}).status_code == 422
+    with SessionLocal() as db:
+        assert db.query(m.LecturaTelemetria).count() == 0
+    # El canal aparente admite negativos únicamente bajo el contrato de calibración v2.
+    aparente = {**body, "tilt_degrees": 20, "brix_apparent": {"value": -2, "quality": "good"}}
+    respuesta = send(client, packet, aparente)
+    assert respuesta.status_code == 201
+    assert respuesta.json()["brix_apparent"]["quality"] == "invalid"
+    calibracion = client.post("/api/dispositivos/1/calibraciones", json={
+        "version": "ensayo-negativo", "method": "tilt_polynomial", "coefficients": [-12, 0.5],
+        "tilt_min": 20, "tilt_max": 80, "valid_from": (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()})
+    assert calibracion.status_code == 201
+    valido = {**aparente, "sequence": 2, "calibration_id": calibracion.json()["calibration_id"],
+              "observed_at": datetime.now(timezone.utc).isoformat()}
+    respuesta = send(client, packet, valido)
+    assert respuesta.status_code == 201 and respuesta.json()["brix_apparent"] == {"value": -2, "quality": "good"}

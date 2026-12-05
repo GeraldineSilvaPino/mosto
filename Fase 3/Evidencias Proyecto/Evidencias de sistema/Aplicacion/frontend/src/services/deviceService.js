@@ -29,6 +29,10 @@ export const deviceService = {
    * Registra un nuevo dispositivo en el inventario IoT y en la base de datos de Supabase
    * @param {Object} payload - { code, name, mac, model, sensorType, cubaId, powerSource, samplingInterval, notes }
    */
+  editar(id, payload) {
+    return apiClient.patch('/api/dispositivos/' + id, payload).then(res => res.data)
+  },
+
   registrarDispositivo(payload) {
     return apiClient.post('/api/dispositivos', payload).then((res) => res.data)
   },

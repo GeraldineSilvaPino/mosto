@@ -31,6 +31,7 @@ class TelemetryV2(BaseModel):
     observed_at: AwareDatetime
     temperature_c: ChannelReading
     brix_apparent: ChannelReading
+    density_sg: FiniteFloat | None = Field(default=None, gt=0, lt=10)
     ph: FiniteFloat | None = Field(default=None, ge=0, le=14)
     calibration_id: int | None = Field(default=None, gt=0)
     tilt_degrees: FiniteFloat | None = Field(default=None, ge=0, le=180)
@@ -41,6 +42,16 @@ class TelemetryV2(BaseModel):
         if self.brix_apparent.quality == "good" and self.calibration_id is None:
             raise ValueError("Valid apparent Brix requires a calibration reference")
         return self
+
+
+class EstadoNodoV2(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    device_id: int = Field(gt=0)
+    observed_at: AwareDatetime
+    battery_pct: int | None = Field(None, ge=0, le=100, strict=True)
+    battery_voltage: FiniteFloat | None = Field(None, ge=0, le=99.99, multiple_of=0.01)
+    rssi_dbm: int | None = Field(None, ge=-32768, le=0, strict=True)
+    network_state: str = Field(min_length=1, max_length=50)
 
 
 class CredentialCreate(BaseModel):
@@ -104,6 +115,7 @@ class TelemetryAccepted(BaseModel):
     received_at: datetime
     temperature_c: ChannelReading
     brix_apparent: ChannelReading
+    density_sg: float | None = None
     ph: float | None = None
     out_of_order: bool
     delayed: bool

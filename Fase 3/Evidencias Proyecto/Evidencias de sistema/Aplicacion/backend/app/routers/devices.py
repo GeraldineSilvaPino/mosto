@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import and_, func, select
 from sqlalchemy.exc import IntegrityError
 
+from app.services.telemetry_v2 import aware as utc_aware
 from app.services.access import business_db
 from app.models import (
     Dispositivo,
@@ -23,7 +24,7 @@ from app.schemas import (
     DispositivoOut,
     DispositivoVincularIn,
     DispositivoDesvincularIn,
-    DispositivoCreateIn
+    DispositivoCreateIn, DispositivoEdicionIn
 )
 
 router = APIRouter(prefix="/api/dispositivos", tags=["Device Hub e Inventario IoT"])
@@ -110,6 +111,9 @@ def _mapear_dispositivo_out(d, asignacion_activa, ultimo_estado_nodo, ultima_lec
     if d.estado == "mantencion":
         status = "maintenance"
         status_label = "En Mantención"
+    elif d.estado == "inactivo":
+        status = "inactive"
+        status_label = "Inactivo"
 
     # 5. Sensor y Fuente de Energía
     tipo_str = (d.tipo_dispositivo or "").upper()
@@ -143,7 +147,7 @@ def _mapear_dispositivo_out(d, asignacion_activa, ultimo_estado_nodo, ultima_lec
 
 
     return DispositivoOut(
-        id=d.id,
+        id=d.id, estado=d.estado, asignacion_id=asignacion_activa.id if asignacion_activa else None,
         code=f"DEV-{d.id:02d}",
         name=f"Nodo {sensor_type} ({cuba_asignada.codigo if cuba_asignada else 'Sin Asignar'})",
         mac=d.mac_address,
@@ -159,6 +163,9 @@ def _mapear_dispositivo_out(d, asignacion_activa, ultimo_estado_nodo, ultima_lec
         signalQuality=qual_val,
         powerSource="battery" if bateria_val is not None else "unknown",
         batteryLevel=bateria_val,
+        batteryVoltage=ultimo_estado_nodo.bateria_volt if ultimo_estado_nodo else None,
+        networkState=ultimo_estado_nodo.estado_red if ultimo_estado_nodo else None,
+        statusObservedAt=utc_aware(ultimo_estado_nodo.timestamp) if ultimo_estado_nodo else None,
         firmware=d.firmware_version,
         lastTelemetry=last_telemetry_str,
         ultima_conexion=ultima_conexion,
@@ -211,7 +218,9 @@ def crear_dispositivo(payload: DispositivoCreateIn, db: Session = Depends(busine
     if modelo is None:
         raise HTTPException(409, "Modelo no aprovisionado en el catálogo")
     cuba = None
-    if payload.cubaId:
+    if payload.cubaId is not None:
+        if payload.estado != "activo":
+            raise HTTPException(409, "Solo se puede asignar un dispositivo activo")
         try:
             cuba_id = int(payload.cubaId)
         except (TypeError, ValueError):
@@ -221,7 +230,7 @@ def crear_dispositivo(payload: DispositivoCreateIn, db: Session = Depends(busine
             raise HTTPException(404, "Cuba no encontrada")
     nuevo_dispositivo = Dispositivo(
         mac_address=mac_clean, tipo_dispositivo=payload.sensorType,
-        firmware_version=None, estado="activo",
+        firmware_version=payload.firmware or None, estado=payload.estado,
         empresa_id=db.info["access"].company_id, modelo_id=modelo.id)
     try:
         db.add(nuevo_dispositivo)
@@ -246,12 +255,49 @@ def obtener_dispositivo(dispositivo_id: int, db: Session = Depends(business_db("
     return _mapear_dispositivo_out(*fila)
 
 
+def _bloquear_dispositivo(db, ident):
+    equipo = db.query(Dispositivo).filter_by(id=ident).with_for_update().first()
+    if equipo is None or db.query(Dispositivo.id).filter_by(id=ident).first() is None:
+        raise HTTPException(404, "Dispositivo no encontrado")
+    return equipo
+
+
+def _asignacion_actual(db, ident):
+    return db.query(AsignacionDispositivo).filter_by(dispositivo_id=ident, activo=True).one_or_none()
+
+
+def _cerrar_asignacion(asignacion):
+    fin = datetime.now(timezone.utc)
+    inicio = asignacion.asignado_en
+    if inicio.tzinfo is None:
+        inicio = inicio.replace(tzinfo=timezone.utc)
+    if fin <= inicio:
+        raise HTTPException(409, "El cierre debe ser posterior al inicio de la asignación")
+    asignacion.activo = False
+    asignacion.desasignado_en = fin
+
+
+@router.patch("/{dispositivo_id}", response_model=DispositivoOut)
+def editar_dispositivo(dispositivo_id: int, payload: DispositivoEdicionIn, db: Session = Depends(business_db("devices"))):
+    equipo = _bloquear_dispositivo(db, dispositivo_id)
+    if payload.estado != "activo":
+        actual = _asignacion_actual(db, equipo.id)
+        if actual:
+            if payload.confirmar_asignacion_id != actual.id:
+                raise HTTPException(409, "Actualiza la ficha y confirma el cierre de la asignación vigente")
+            _cerrar_asignacion(actual)
+    equipo.estado = payload.estado
+    equipo.firmware_version = payload.firmware or None
+    db.commit()
+    return obtener_dispositivo(dispositivo_id, db)
+
+
 @router.post("/vincular", response_model=DispositivoOut, summary="Vincular dispositivo a una cuba")
 def vincular_dispositivo(payload: DispositivoVincularIn, db: Session = Depends(business_db("devices"))):
     """Vincula un dispositivo a una cuba."""
-    d = db.query(Dispositivo).filter(Dispositivo.id == payload.dispositivo_id).with_for_update().first()
-    if not d:
-        raise HTTPException(status_code=404, detail=f"Dispositivo con ID {payload.dispositivo_id} no encontrado")
+    d = _bloquear_dispositivo(db, payload.dispositivo_id)
+    if d.estado != "activo":
+        raise HTTPException(409, "Solo se puede asignar un dispositivo activo")
 
     c = db.query(Cuba).filter(Cuba.id == payload.cuba_id).first()
     if not c:
@@ -263,27 +309,13 @@ def vincular_dispositivo(payload: DispositivoVincularIn, db: Session = Depends(b
             detail=f"Inconsistencia de empresa: la cuba pertenece a la bodega {c.bodega_id} (empresa {c.bodega.empresa_id}), mientras que el dispositivo pertenece a la empresa {d.empresa_id}."
         )
 
-    ahora = datetime.utcnow()
-
-    asignaciones_previas = (
-        db.query(AsignacionDispositivo)
-        .filter(
-            AsignacionDispositivo.dispositivo_id == d.id,
-            AsignacionDispositivo.activo == True
-        )
-        .all()
-    )
-    for a in asignaciones_previas:
-        a.activo = False
-        a.desasignado_en = ahora
-
-    # Close the old interval before INSERT; the partial unique index is immediate.
-    db.flush()
+    if _asignacion_actual(db, d.id):
+        raise HTTPException(409, "Desvincula el dispositivo antes de asignarlo a otra cuba")
     nueva_asignacion = AsignacionDispositivo(
         dispositivo_id=d.id,
         cuba_id=c.id,
         activo=True,
-        asignado_en=ahora,
+        asignado_en=datetime.now(timezone.utc),
         desasignado_en=None
     )
     db.add(nueva_asignacion)
@@ -296,25 +328,10 @@ def vincular_dispositivo(payload: DispositivoVincularIn, db: Session = Depends(b
 @router.post("/desvincular", response_model=DispositivoOut, summary="Desvincular dispositivo de su cuba actual")
 def desvincular_dispositivo(payload: DispositivoDesvincularIn, db: Session = Depends(business_db("devices"))):
     """Libera un dispositivo cerrando su asignación activa."""
-    d = db.query(Dispositivo).filter(Dispositivo.id == payload.dispositivo_id).with_for_update().first()
-    if not d:
-        raise HTTPException(status_code=404, detail=f"Dispositivo con ID {payload.dispositivo_id} no encontrado")
-
-    ahora = datetime.utcnow()
-
-    asignaciones_activas = (
-        db.query(AsignacionDispositivo)
-        .filter(
-            AsignacionDispositivo.dispositivo_id == d.id,
-            AsignacionDispositivo.activo == True
-        )
-        .all()
-    )
-
-    for a in asignaciones_activas:
-        a.activo = False
-        a.desasignado_en = ahora
-
+    d = _bloquear_dispositivo(db, payload.dispositivo_id)
+    actual = _asignacion_actual(db, d.id)
+    if actual:
+        _cerrar_asignacion(actual)
     db.commit()
     db.refresh(d)
 

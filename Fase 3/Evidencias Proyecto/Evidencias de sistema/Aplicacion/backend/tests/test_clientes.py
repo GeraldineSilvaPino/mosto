@@ -70,3 +70,38 @@ def test_platform_access_rechecked_after_account_deactivation(client, plataforma
         db.query(Usuario).filter_by(correo_elec="plataforma@example.invalid").one().activo = False
         db.commit()
     assert client.get(URL, headers=plataforma).status_code == 401
+
+
+@pytest.mark.parametrize("tipo,datos,cambio,duplicado,lectura", [
+    ("materiales", {"nombre": "Granito"}, {"nombre": "Piedra"}, {"nombre": " piedra "}, "/api/materiales-cuba"),
+    ("cepas", {"nombre_variedad": "Cariñena"}, {"tipo_uva": "Tinto"}, {"nombre_variedad": "cariñena"}, "/api/cepas"),
+    ("modelos", {"modelo": "Nodo V"}, {"arquitectura": "Xtensa"}, {"modelo": "nodo v"}, "/api/modelos-dispositivo"),
+])
+def test_mantener_catalogos(client, plataforma, tipo, datos, cambio, duplicado, lectura):
+    url = "/api/plataforma/catalogos/" + tipo
+    assert client.post(url, json=datos).status_code == 403
+    alta = client.post(url, json=datos, headers=plataforma)
+    assert alta.status_code == 201, alta.text
+    ident = alta.json()["id"]
+    path = f"{url}/{ident}"
+    assert client.put(path, json=cambio).status_code == 403
+    edit = client.put(path, json={**datos, **cambio}, headers=plataforma)
+    assert edit.status_code == 200 and edit.json().items() >= cambio.items()
+    assert client.post(url, json=duplicado, headers=plataforma).status_code == 409
+    assert edit.json() in client.get(url, headers=plataforma).json()
+    assert any(fila["id"] == ident for fila in client.get(lectura).json())
+    if tipo == "modelos":
+        assert client.post(url, json={**datos, "marca": "Otra"}, headers=plataforma).status_code == 201
+
+
+def test_catalogo_roles_conserva_los_permisos(client, plataforma):
+    url = "/api/plataforma/catalogos/roles"
+    rol = client.get(url, headers=plataforma).json()[0]
+    path = f"{url}/{rol['id']}"
+    datos = {"codigo": rol["codigo"], "descripcion": "Descripción revisada"}
+    assert client.put(path, json=datos).status_code == 403
+    assert client.put(path, json=datos, headers=plataforma).json()["descripcion"] == datos["descripcion"]
+    assert client.post(url, json=datos, headers=plataforma).status_code == 409
+    assert client.post(url, json={"codigo": "supervisor"}, headers=plataforma).status_code == 422
+    assert client.put(path, json={"codigo": "otro"}, headers=plataforma).status_code == 409
+    assert "admin" in client.get("/api/roles").json()

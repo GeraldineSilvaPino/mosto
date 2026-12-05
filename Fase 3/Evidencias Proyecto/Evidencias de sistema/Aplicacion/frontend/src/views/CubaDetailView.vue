@@ -257,7 +257,7 @@ const formatoLectura = (valor, decimales = 1) => valor == null ? '—'
 
 const tieneLecturas = computed(() => {
   if (!historico.value) return false
-  const series = activeChartTab.value === 'ph' ? ['valores_ph'] : activeChartTab.value === 'temp'
+  const series = activeChartTab.value === 'densidad' ? ['densidades_sg'] : activeChartTab.value === 'ph' ? ['valores_ph'] : activeChartTab.value === 'temp'
     ? ['temperaturas_vino'] : activeChartTab.value === 'brix' ? ['grados_brix'] : ['temperaturas_vino', 'grados_brix']
   return historico.value.timestamps?.some((_, index) => {
     const origin = historico.value.origenes?.[index]
@@ -266,50 +266,20 @@ const tieneLecturas = computed(() => {
   })
 })
 
-// Extracción unificada y reactiva de la temperatura actual
-const temperaturaActual = computed(() => {
-  if (cuba.value?.ultima_temperatura !== null && cuba.value?.ultima_temperatura !== undefined) {
-    return Number(cuba.value.ultima_temperatura)
-  }
-  if (cuba.value?.temperatura !== null && cuba.value?.temperatura !== undefined) {
-    return Number(cuba.value.temperatura)
-  }
-  if (cuba.value?.temperature !== null && cuba.value?.temperature !== undefined) {
-    return Number(cuba.value.temperature)
-  }
-  if (cuba.value?.temp_mosto !== null && cuba.value?.temp_mosto !== undefined) {
-    return Number(cuba.value.temp_mosto)
-  }
-  // Fallback a la lectura más reciente devuelta por la serie histórica
-  const temps = historico.value?.temp || historico.value?.temperaturas_vino || []
-  for (let i = temps.length - 1; i >= 0; i--) {
-    if (temps[i] !== null && temps[i] !== undefined) {
-      return Number(temps[i])
-    }
-  }
-  return null
-})
-
-// Extracción unificada y reactiva de los grados Brix actuales
-const brixActual = computed(() => {
-  if (cuba.value?.ultimos_brix !== null && cuba.value?.ultimos_brix !== undefined) {
-    return Number(cuba.value.ultimos_brix)
-  }
-  if (cuba.value?.brix !== null && cuba.value?.brix !== undefined) {
-    return Number(cuba.value.brix)
-  }
-  if (cuba.value?.grados_brix !== null && cuba.value?.grados_brix !== undefined) {
-    return Number(cuba.value.grados_brix)
-  }
-  // Fallback a la lectura más reciente de la serie histórica
-  const brixs = historico.value?.brix || historico.value?.grados_brix || []
-  for (let i = brixs.length - 1; i >= 0; i--) {
-    if (brixs[i] !== null && brixs[i] !== undefined) {
-      return Number(brixs[i])
-    }
-  }
-  return null
-})
+const canalActual = clave => cuba.value?.mediciones_por_canal?.[clave]
+const temperaturaActual = computed(() => canalActual('temp_mosto')?.valor ?? null)
+const brixActual = computed(() => canalActual('brix')?.valor ?? null)
+function horaCanal(clave) {
+  const muestra = canalActual(clave)
+  if (!muestra) return 'Sin lecturas registradas'
+  const fecha = new Date(muestra.fecha)
+  const antigua = Date.now() - fecha.getTime() > 15 * 60000
+  return (antigua ? 'Lectura antigua' : 'Última lectura') + ' · ' + fecha.toLocaleString('es-CL')
+}
+function origenCanal(clave) {
+  const origen = canalActual(clave)?.origen
+  return origen === 'v2_simulado' ? 'Telemetría simulada' : origen === 'v2_fisico' ? 'Dispositivo físico' : origen || 'Sin medición'
+}
 
 const cubasList = computed(() => {
   if (cubasDisponibles.value && cubasDisponibles.value.length > 0) {
@@ -390,8 +360,6 @@ const rangoObjetivo = computed(() => {
   return Number.isFinite(min) && Number.isFinite(max) ? `${min}–${max} °C` : null
 })
 const lecturaSimulada = computed(() => ['v2_simulado', 'simulado_legacy', 'simulacion_anomalia_ia', 'restauracion_normalidad'].includes(cuba.value?.origen_ultima_lectura))
-const fuenteLectura = computed(() => lecturaSimulada.value ? 'Telemetría simulada'
-  : cuba.value?.origen_ultima_lectura === 'v2_fisico' ? 'Telemetría física' : 'Telemetría')
 const desvioTermico = computed(() => {
   if (!vigente.value) return null
   const t = cuba.value?.ultima_temperatura
@@ -612,6 +580,21 @@ function construirDatasets(data) {
     })
   }
 
+  if (activeChartTab.value === 'densidad') {
+    datasets.push({ label: 'Densidad relativa (SG)', data: chartPoints(data, data.densidades_sg || []),
+      borderColor: '#336963', borderWidth: 2, pointRadius: isDense ? 0 : 3, spanGaps: false, yAxisID: 'yTemp' })
+  }
+  const esPh = activeChartTab.value === 'ph'
+  if (esPh || ['both', 'temp'].includes(activeChartTab.value)) {
+    const limites = esPh ? [cuba.value?.ph_min_perfil, cuba.value?.ph_max_perfil]
+      : [cuba.value?.temp_min_perfil, cuba.value?.temp_max_perfil]
+    limites.forEach((valor, indice) => {
+      if (!Number.isFinite(valor)) return
+      datasets.push({ label: indice ? 'Máximo vigente' : 'Mínimo vigente',
+        data: chartPoints(data, (data.timestamps || []).map(() => valor)), yAxisID: 'yTemp',
+        borderColor: '#796c72', borderWidth: 1, borderDash: [3, 4], pointRadius: 0 })
+    })
+  }
   return datasets
 }
 
@@ -619,6 +602,7 @@ function construirScalesConfig() {
   const isBoth = activeChartTab.value === 'both'
   const isBrix = activeChartTab.value === 'brix'
   const isPh = activeChartTab.value === 'ph'
+  const isDensity = activeChartTab.value === 'densidad'
 
   const scales = {
     x: {
@@ -637,10 +621,10 @@ function construirScalesConfig() {
     yTemp: {
       type: 'linear',
       position: 'left',
-      ...(isBrix ? { suggestedMin: 0, suggestedMax: 25 } : isPh ? { suggestedMin: 3, suggestedMax: 4 } : { suggestedMin: 18, suggestedMax: 26 }),
+      ...(isDensity ? {} : isBrix ? { suggestedMin: 0, suggestedMax: 25 } : isPh ? { suggestedMin: 3, suggestedMax: 4 } : { suggestedMin: 18, suggestedMax: 26 }),
       title: {
         display: true,
-        text: isBrix ? 'Grados Brix (°Bx)' : isPh ? 'pH Enológico' : 'Temperatura (°C)',
+        text: isDensity ? 'Densidad relativa (SG)' : isBrix ? 'Grados Brix (°Bx)' : isPh ? 'pH Enológico' : 'Temperatura (°C)',
         color: isBrix ? '#C47F17' : isPh ? '#6B21A8' : '#761F33',
         font: { family: "'Plus Jakarta Sans', sans-serif", size: 12, weight: '600' }
       },
@@ -1337,7 +1321,7 @@ onBeforeUnmount(() => {
       <div class="metric-card" :class="{ 'card-flash': flashUpdate }">
         <div class="metric-card-top">
           <div>
-            <span class="sensor-tag">{{ fuenteLectura }}</span>
+            <span class="sensor-tag">{{ origenCanal('temp_mosto') }}</span>
             <h3 class="metric-title">Temperatura del Mosto</h3>
           </div>
           <div class="metric-icon metric-icon-temp">
@@ -1353,6 +1337,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="metric-details">
+          <span class="metric-subtext">{{ horaCanal('temp_mosto') }}</span>
           <div
             v-if="tieneProcesoActivo && temperaturaActual !== null"
             class="trend-tag"
@@ -1376,7 +1361,7 @@ onBeforeUnmount(() => {
       <div class="metric-card" :class="{ 'card-flash': flashUpdate }">
         <div class="metric-card-top">
           <div>
-            <span class="sensor-tag">{{ fuenteLectura }}</span>
+            <span class="sensor-tag">{{ origenCanal('brix') }}</span>
             <h3 class="metric-title">Brix aparente</h3>
           </div>
           <div class="metric-icon metric-icon-brix">
@@ -1392,26 +1377,21 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="metric-details">
+          <span class="metric-subtext">{{ horaCanal('brix') }}</span>
           <span class="metric-subtext">Variación: {{ brixDeltaText }}</span>
         </div>
       </div>
 
-      <div class="metric-card">
-        <div class="metric-card-top">
-          <div>
-            <span class="sensor-tag">{{ fuenteLectura }}</span>
-            <h3 class="metric-title">Acidez del mosto</h3>
-          </div>
-          <div class="metric-icon metric-icon-ph"><FlaskConical :size="22" /></div>
-        </div>
+      <div v-for="item in [{ clave: 'ph', nombre: 'Acidez del mosto', unidad: 'pH', precision: 2 }, { clave: 'densidad_sg', nombre: 'Densidad relativa', unidad: 'SG', precision: 4 }]" :key="item.clave" class="metric-card">
+        <div class="metric-card-top"><div>
+          <span class="sensor-tag">{{ origenCanal(item.clave) }}</span>
+          <h3 class="metric-title">{{ item.nombre }}</h3>
+        </div></div>
         <div class="metric-val-group">
-          <span class="metric-number">{{ formatoLectura(cuba?.ultimo_ph, 2) }}</span>
-          <span class="metric-unit">pH</span>
+          <span class="metric-number">{{ formatoLectura(canalActual(item.clave)?.valor, item.precision) }}</span>
+          <span class="metric-unit">{{ item.unidad }}</span>
         </div>
-        <div class="metric-details">
-          <span class="metric-subtext" v-if="cuba?.ultima_lectura_timestamp">Última lectura · {{ new Date(cuba.ultima_lectura_timestamp).toLocaleTimeString('es-CL') }}</span>
-          <span class="metric-subtext" v-else>Sin lecturas registradas</span>
-        </div>
+        <div class="metric-details"><span class="metric-subtext">{{ horaCanal(item.clave) }}</span></div>
       </div>
         </div>
       </div>
@@ -1467,6 +1447,8 @@ onBeforeUnmount(() => {
             >
               pH
             </button>
+            <button class="btn-filter" :class="{ active: activeChartTab === 'densidad' }"
+              @click="cambiarTabGrafico('densidad')">Densidad</button>
           </div>
 
           <!-- Filtro de tiempo con petición dinámica a la API -->
@@ -3315,10 +3297,10 @@ onBeforeUnmount(() => {
 .readings { border-block: 1px solid #dcd4ca; padding: 16px 0; }
 .readings > h2, .chart-main-title, .events-title h3, .ml-summary h2, .modal-title { font: 400 2rem/1.15 var(--font-serif); }
 .readings > h2 { margin-bottom: 16px; }
-.metrics-grid { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 0; }
+.metrics-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 1rem 0; }
 .metric-card { background: transparent; box-shadow: none; border: 0; border-radius: 0; padding: 0 14px; justify-content: flex-start; }
 .metric-card + .metric-card { border-left: 1px solid #dcd4ca; }
-.metric-card:first-child { padding-left: 0; }
+.metric-card:nth-child(odd) { padding-left: 0; border-left: 0; }
 .metric-card-top { display: block; margin-bottom: 9px; }
 .metric-card-top > div:first-child { display: flex; flex-direction: column-reverse; }
 .metric-title { font-size: .86rem; margin: 0; }

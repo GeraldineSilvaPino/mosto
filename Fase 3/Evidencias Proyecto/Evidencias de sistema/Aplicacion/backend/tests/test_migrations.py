@@ -32,7 +32,7 @@ def test_migration_head_matches_orm_and_is_idempotent():
     upgrade_local(settings.database_url, "test")
     with engine.connect() as connection:
         context = MigrationContext.configure(connection, opts={"compare_type": True})
-        assert context.get_current_revision() == "0011_cierre_proceso"
+        assert context.get_current_revision() == "0012_catalogos_unicos"
         assert len(inspect(connection).get_table_names()) == 31
         assert compare_metadata(context, Base.metadata) == []
 
@@ -148,6 +148,7 @@ def test_readings_follow_assignment_time_not_current_assignment(client):
         with pytest.raises(IntegrityError):
             db.commit()
         db.rollback()
+    assert client.post("/api/dispositivos/desvincular", json={"dispositivo_id": 1}).status_code == 200
     assert client.post("/api/dispositivos/vincular", json={"dispositivo_id": 1, "cuba_id": 2}).status_code == 200
     with SessionLocal() as db:
         # A delayed reading from the previous interval is legitimate.
@@ -186,16 +187,17 @@ def test_concurrent_start_requests_create_exactly_one_process():
 
 
 @postgres
-def test_concurrent_sensor_reassignment_leaves_one_active_interval():
+def test_concurrent_sensor_reassignment_leaves_one_active_interval(client):
+    assert client.post("/api/dispositivos/desvincular", json={"dispositivo_id": 1}).status_code == 200
     def assign(index):
         with TestClient(app) as client:
             return client.post("/api/dispositivos/vincular", headers={"Authorization": "Bearer " + create_access_token({"sub": 1})},
                                json={"dispositivo_id": 1, "cuba_id": index + 2}).status_code
-    assert _parallel(assign) == [200, 200]
+    assert sorted(_parallel(assign)) == [200, 409]
     with SessionLocal() as db:
         rows = db.query(m.AsignacionDispositivo).filter_by(dispositivo_id=1).order_by(m.AsignacionDispositivo.asignado_en).all()
         assert sum(row.activo for row in rows) == 1
-        assert len(rows) == 3
+        assert len(rows) == 2
         assert all(a.desasignado_en <= b.asignado_en for a, b in zip(rows, rows[1:]))
 
 

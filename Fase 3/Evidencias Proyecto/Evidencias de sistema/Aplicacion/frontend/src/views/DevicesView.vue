@@ -24,7 +24,7 @@ const register = ref(null)
 const page = ref(0)
 const pageSize = 4
 const sensorNames = { DS18B20: 'Temperatura', 'MPU-6050': 'Inclinómetro', 'PH-4502C': 'pH', DUAL: 'Sensor dual' }
-const states = { online: 'En línea', offline: 'Desconectado', maintenance: 'En mantención' }
+const states = { online: 'En línea', offline: 'Desconectado', maintenance: 'En mantención', inactive: 'Inactivo' }
 const stateName = d => states[d.status] || d.statusLabel || 'Sin estado'
 const location = d => d.assignedCubaName || d.assignedCubaCode || 'Sin cuba asignada'
 const origin = d => ({ fisico: 'Físico', simulado: 'Simulado' })[d.source] || 'Sin aprovisionar'
@@ -96,13 +96,21 @@ const saving = ref(false)
 const formError = ref('')
 const modelos = ref([])
 const cargandoModelos = ref(false)
-const freshDraft = () => ({ mac: '', modelId: '', sensorType: 'DS18B20', cubaId: '' })
+const estadosEquipo = { activo: 'Activo', inactivo: 'Inactivo', mantencion: 'En mantención' }
+const confirmacion = ref(null)
+const asignacionAlEditar = ref(null)
+const freshDraft = () => ({ mac: '', modelId: '', sensorType: 'DS18B20', cubaId: '', estado: 'activo', firmware: '' })
 const draft = ref(freshDraft())
 const destination = ref('')
-const modalTitle = computed(() => ({ detail: active.value?.code, pair: 'Registrar dispositivo', assign: active.value?.assignedCubaId ? 'Reasignar cuba' : 'Asignar cuba', unlink: 'Desvincular dispositivo' })[mode.value])
+const modalTitle = computed(() => ({ detail: active.value?.code, pair: 'Registrar dispositivo', edit: 'Editar equipo', assign: 'Asignar cuba', unlink: 'Desvincular dispositivo' })[mode.value])
 function changeMode(next) {
   formError.value = ''
   mode.value = next
+  if (next === 'edit') {
+    draft.value = { firmware: active.value.firmware || '', estado: active.value.estado }
+    asignacionAlEditar.value = active.value.asignacion_id
+    confirmacion.value = null
+  }
   if (next === 'assign') destination.value = String(active.value?.assignedCubaId ?? '')
 }
 async function openDialog(next, device) {
@@ -143,8 +151,12 @@ async function submit() {
     if (mode.value === 'pair') {
       const mac = draft.value.mac.trim().toUpperCase()
       // El servidor asigna código y nombre; el contrato de alta aún exige ambos campos.
-      updated = await deviceService.registrarDispositivo({ ...draft.value, mac, code: mac, name: draft.value.sensorType, cubaId: draft.value.cubaId || null })
+      updated = await deviceService.registrarDispositivo({ ...draft.value, mac, code: mac, name: draft.value.sensorType, cubaId: draft.value.estado === 'activo' && draft.value.cubaId || null })
       feedback.value = 'Dispositivo registrado.'
+    } else if (mode.value === 'edit') {
+      updated = await deviceService.editar(activeId.value, { estado: draft.value.estado, firmware: draft.value.firmware || null,
+        confirmar_asignacion_id: confirmacion.value ? asignacionAlEditar.value : null })
+      feedback.value = 'Equipo actualizado.'
     } else if (mode.value === 'assign') {
       updated = await deviceService.vincular(activeId.value, Number(destination.value))
       feedback.value = 'Asignación actualizada.'
@@ -246,11 +258,15 @@ async function submit() {
             <div><dt>Conexión</dt><dd>{{ stateName(active) }}</dd></div>
             <div><dt>Última transmisión</dt><dd>{{ active.lastTelemetry || 'Sin dato' }}</dd></div>
             <div><dt>Señal Wi-Fi</dt><dd>{{ active.signalRssi == null ? 'Sin dato' : active.signalRssi + ' dBm' }}</dd></div>
+            <div><dt>Reporte de estado</dt><dd>{{ active.statusObservedAt ? new Date(active.statusObservedAt).toLocaleString('es-CL') : 'Sin reporte' }}</dd></div>
+            <div><dt>Estado de red reportado</dt><dd>{{ active.networkState || 'Sin dato' }}</dd></div>
+            <div><dt>Voltaje</dt><dd>{{ active.batteryVoltage != null ? active.batteryVoltage.toLocaleString('es-CL') + ' V' : 'Sin dato' }}</dd></div>
             <div><dt>Alimentación</dt><dd>{{ battery(active) }}</dd></div>
             <div class="wide"><dt>Última lectura</dt><dd>{{ active.lastReadingValue || 'Sin medición válida' }}</dd></div>
           </dl>
           <h3>Ficha técnica</h3>
           <dl class="specs">
+            <div><dt>Estado administrativo</dt><dd>{{ estadosEquipo[active.estado] }}</dd></div>
             <div><dt>Sensor</dt><dd>{{ active.sensorLabel || active.sensorType }}</dd></div>
             <div><dt>Modelo</dt><dd>{{ active.model }}</dd></div>
             <div><dt>MAC</dt><dd>{{ active.mac }}</dd></div>
@@ -260,15 +276,28 @@ async function submit() {
             <div v-if="active.samplingInterval"><dt>Intervalo</dt><dd>{{ active.samplingInterval }}</dd></div>
           </dl>
           <p v-if="active.notes">{{ active.notes }}</p>
-          <footer v-if="puedeGestionar" class="actions"><button class="button primary" :disabled="!destinos.length" @click="changeMode('assign')"><Link :size="14"/>{{ active.assignedCubaId ? 'Reasignar cuba' : 'Asignar cuba' }}</button><button v-if="active.assignedCubaId" class="button" @click="changeMode('unlink')"><Unlink :size="14"/>Desvincular</button></footer>
+          <footer v-if="puedeGestionar" class="actions">
+            <button class="button" @click="changeMode('edit')">Editar equipo</button>
+            <button v-if="!active.assignedCubaId && active.estado === 'activo'" class="button primary" :disabled="!destinos.length" @click="changeMode('assign')"><Link :size="14"/>Asignar cuba</button>
+            <button v-if="active.assignedCubaId" class="button" @click="changeMode('unlink')"><Unlink :size="14"/>Desvincular</button>
+          </footer>
         </section>
         <form v-else-if="mode" class="editor" @submit.prevent="submit">
           <template v-if="mode === 'pair'">
             <label>Dirección MAC<input v-model.trim="draft.mac" required placeholder="24:6F:28:00:00:01" pattern="([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}" :disabled="saving"/></label>
             <label>Modelo<select v-model="draft.modelId" required :disabled="saving || cargandoModelos"><option disabled value="">Seleccionar modelo</option><option v-for="m in modelos" :key="m.id" :value="m.id">{{ [m.marca, m.modelo, m.version].filter(Boolean).join(' · ') }}</option></select></label>
             <label>Sensor<select v-model="draft.sensorType" :disabled="saving"><option v-for="(label,key) in sensorNames" :key="key" :value="key">{{ label }} · {{ key }}</option></select></label>
-            <label>Cuba<select v-model="draft.cubaId" :disabled="saving"><option value="">Sin asignar</option><option v-for="c in destinos" :key="c.id" :value="c.id">{{ c.nombre || c.codigo_cuba }}</option></select></label>
+            <label v-if="draft.estado === 'activo'">Cuba<select v-model="draft.cubaId" :disabled="saving"><option value="">Sin asignar</option><option v-for="c in destinos" :key="c.id" :value="c.id">{{ c.nombre || c.codigo_cuba }}</option></select></label>
           </template>
+          <template v-if="mode === 'pair' || mode === 'edit'">
+            <label>Firmware<input v-model.trim="draft.firmware" maxlength="50" :disabled="saving"></label>
+            <label>Estado administrativo<select v-model="draft.estado" aria-label="Estado administrativo" :disabled="saving">
+              <option v-for="(label, key) in estadosEquipo" :key="key" :value="key">{{ label }}</option>
+            </select></label>
+          </template>
+          <label v-if="mode === 'edit' && asignacionAlEditar && draft.estado !== 'activo'" class="wide">
+            <input type="checkbox" v-model="confirmacion" required :disabled="saving">Confirmo que se desvincule el equipo de {{ location(active) }}.
+          </label>
           <button v-if="mode === 'pair' && !cargandoModelos && !modelos.length" type="button" class="link" @click="cargarModelos">Actualizar catálogo</button>
           <template v-if="mode === 'assign' && active">
             <p class="wide">{{ active.code }} · {{ location(active) }}</p>
@@ -277,7 +306,7 @@ async function submit() {
           <p v-if="mode === 'unlink' && active" class="wide">Al desvincular <b>{{ active.code }}</b> de <b>{{ location(active) }}</b>, el equipo quedará disponible para otra cuba.</p>
           <p v-if="tankError && mode !== 'unlink'" class="error wide" role="alert">{{ tankError }} <button type="button" class="link" @click="load">Reintentar</button></p>
           <p v-if="formError" class="error wide" role="alert">{{ formError }}</p>
-          <footer class="actions wide"><button type="button" :disabled="saving" class="button" @click="mode === 'pair' ? closeDialog() : changeMode('detail')">Cancelar</button><button type="submit" class="button primary" :disabled="saving || (mode === 'pair' && !draft.modelId) || (mode === 'assign' && (!destination || destination === String(active?.assignedCubaId)))">{{ saving ? 'Guardando…' : mode === 'unlink' ? 'Confirmar desvinculación' : mode === 'assign' ? 'Confirmar asignación' : 'Registrar equipo' }}</button></footer>
+          <footer class="actions wide"><button type="button" :disabled="saving" class="button" @click="mode === 'pair' ? closeDialog() : changeMode('detail')">Cancelar</button><button type="submit" class="button primary" :disabled="saving || (mode === 'pair' && !draft.modelId) || (mode === 'assign' && (!destination || destination === String(active?.assignedCubaId)))">{{ saving ? 'Guardando…' : mode === 'edit' ? 'Guardar equipo' : mode === 'unlink' ? 'Confirmar desvinculación' : mode === 'assign' ? 'Confirmar asignación' : 'Registrar equipo' }}</button></footer>
         </form>
       </div>
     </dialog>

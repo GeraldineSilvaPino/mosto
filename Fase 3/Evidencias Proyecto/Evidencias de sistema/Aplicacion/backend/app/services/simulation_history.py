@@ -68,7 +68,7 @@ def restore_history(db, packets, token):
         if tq != "good" or bq != "good" or not -999.99 <= brix <= 999.99:
             raise HTTPException(422, "La recuperación rápida requiere canales válidos")
         reading = m.LecturaTelemetria(dispositivo_id=device.id, fermentacion_id=spec.process_id,
-            timestamp=packet.observed_at, temp_mosto=temp, brix=brix, ph=packet.ph,
+            timestamp=packet.observed_at, temp_mosto=temp, brix=brix, ph=packet.ph, densidad_sg=packet.density_sg,
             origen_dato="v2_simulado", lectura_valida=True)
         msg = m.MensajeTelemetria(dispositivo_id=device.id, credencial_id=credential.id,
             boot_id=str(packet.boot_id), secuencia=packet.sequence, observado_en=packet.observed_at,
