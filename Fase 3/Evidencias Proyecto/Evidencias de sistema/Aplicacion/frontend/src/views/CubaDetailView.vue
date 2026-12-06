@@ -1602,7 +1602,7 @@ onBeforeUnmount(() => {
         <InterventionsPanel v-else :key="`interventions-${cuba.proceso_activo_id}`" :process-id="cuba.proceso_activo_id" :can-create="puedeOperar" in-register @changed="linksRevision++" />
       </KeepAlive>
     </section>
-    <RouterLink v-if="cuba?.id" class="process-history-link" :to="{ name: 'ProcessHistory', query: { cuba: cuba.id } }">Ver historial de esta cuba</RouterLink>
+    <RouterLink v-if="cuba?.id" class="process-history-link" :to="{ name: 'TankHistory', params: { cubaId: cuba.id } }">Ver historial de esta cuba</RouterLink>
 
 
     <!-- Historial de Alertas y Eventos Recientes -->

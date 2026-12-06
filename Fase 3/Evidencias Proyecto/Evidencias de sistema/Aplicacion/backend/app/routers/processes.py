@@ -7,11 +7,11 @@ from datetime import datetime, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import AwareDatetime
 from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import desc, func, select
+from sqlalchemy import case, desc, func, select
 
 from app.services.access import business_db, actor_id
 from app.services.telemetry_v2 import aware
-from app.models import Cuba, ProcesoFermentacion, PerfilFermentacion, Cepa, LecturaTelemetria
+from app.models import Bodega, MensajeTelemetria, Cuba, ProcesoFermentacion, PerfilFermentacion, Cepa, LecturaTelemetria
 from app.schemas import ProcesoIniciarIn, ProcesoFinalizarIn, ProcesoOut
 from app.services.kinetic_episodes import KineticRuleConfig, CODE, rule_status
 
@@ -195,6 +195,47 @@ def pagina_procesos(response: Response, cuba_id: int | None = Query(None, gt=0),
     response.headers['Cache-Control'] = 'no-store'
     return dict(items=items, total=total, limit=limit, offset=offset,
                 has_more=offset + len(items) < total)
+
+
+@router.get("/archivo/cubas", summary="Cubas y número de fermentaciones por bodega")
+def archivo_cubas(db: Session = Depends(business_db("operations"))):
+    procesos = ProcesoFermentacion
+    filas = (db.query(Cuba.id, Cuba.codigo, Bodega.id, Bodega.nombre,
+                      func.count(procesos.id), func.max(case((procesos.estado == "en_proceso", 1), else_=0)))
+             .join(Bodega, Cuba.bodega_id == Bodega.id)
+             .outerjoin(procesos, procesos.cuba_id == Cuba.id)
+             .group_by(Cuba.id, Cuba.codigo, Bodega.id, Bodega.nombre)
+             .order_by(Bodega.nombre, Bodega.id, Cuba.codigo, Cuba.id))
+    return [dict(id=id_, codigo=codigo, bodega_id=bodega_id, bodega=bodega,
+                 total=total, en_curso=bool(activo))
+            for id_, codigo, bodega_id, bodega, total, activo in filas]
+
+
+@router.get("/{proceso_id}/archivo/lecturas", summary="Lecturas del proceso en páginas por ID")
+def archivo_lecturas(proceso_id: int, despues: int = Query(0, ge=0),
+                     ultimo: int | None = Query(None, ge=0),
+                     db: Session = Depends(business_db("operations"))):
+    if not db.query(ProcesoFermentacion.id).filter_by(id=proceso_id).first():
+        raise HTTPException(404, "Fermentación no disponible")
+    r, m = LecturaTelemetria, MensajeTelemetria
+    if ultimo is None:
+        ultimo = db.query(func.max(r.id)).filter(r.fermentacion_id == proceso_id).scalar() or 0
+    rows = (db.query(r, m.origen, m.observado_en, m.recibido_en, m.calibracion_id,
+                     m.calidad_temperatura, m.calidad_brix)
+            .outerjoin(m, m.lectura_id == r.id)
+            .filter(r.fermentacion_id == proceso_id, r.id > despues, r.id <= ultimo)
+            .order_by(r.id).limit(1001).all())
+    items = []
+    for lectura, origen, observado, recibido, calibracion, qt, qb in rows[:1000]:
+        calidad = "good" if lectura.lectura_valida else "invalid"
+        items.append(dict(id=lectura.id, fecha=aware(lectura.timestamp) if lectura.timestamp else None,
+                          observado=aware(observado) if observado else None, recibido=aware(recibido) if recibido else None,
+                          equipo=lectura.dispositivo_id, origen=origen or lectura.origen_dato,
+                          calibracion=calibracion, temperatura=lectura.temp_mosto, ambiente=lectura.temp_ambiente,
+                          brix_aparente=lectura.brix, densidad_sg=lectura.densidad_sg, ph=lectura.ph,
+                          calidad=calidad, calidad_temperatura=qt or calidad,
+                          calidad_brix=(qb if calibracion or qb != "good" else "sin_calibracion") or calidad))
+    return dict(items=items, ultimo=ultimo, siguiente=items[-1]["id"] if len(rows) > 1000 else None)
 
 
 @router.get("/{proceso_id}", response_model=ProcesoOut, summary="Obtener detalle de un proceso")

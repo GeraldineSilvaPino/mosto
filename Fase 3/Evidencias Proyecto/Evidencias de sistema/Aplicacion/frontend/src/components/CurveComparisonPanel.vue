@@ -62,7 +62,7 @@ async function draw() {
     process.segments.forEach(segment => datasets.push({
       label: `${prefix} · ${segment.source} · equipo ${segment.device_id} · ${segment.calibration_id ? `calibración ${segment.calibration_id}` : 'registro histórico'}`,
       data: segment.points.map(p => ({ x: p.hour, y: p.value, observed: p.observed_at, available: p.available_at })),
-      showLine: true, cubicInterpolationMode: 'monotone', stepped: false, borderColor: color, backgroundColor: color, borderDash: index ? [6, 4] : [], borderWidth: 2, pointRadius: 2, spanGaps: false
+      showLine: true, cubicInterpolationMode: 'monotone', stepped: false, borderColor: color, backgroundColor: color, borderDash: index ? [6, 4] : [], borderWidth: 2, pointRadius: segment.points.length > 40 ? 0 : 2, pointHitRadius: 8, pointHoverRadius: 4, spanGaps: false
     }))
     const groups = new Map()
     process.manual.filter(p => !p.annulment && p.unit === data.value.unit).forEach(p => {
@@ -75,8 +75,8 @@ async function draw() {
   })
   chart = new Chart(canvas.value, { type: 'scatter', data: { datasets }, options: {
     responsive: true, maintainAspectRatio: false, animation: false,
-    scales: { x: { type: 'linear', min: data.value.age_start, max: Math.max(data.value.age_end, data.value.age_start + .01), title: { display: true, text: 'Horas desde el inicio de cada proceso' } },
-      y: { title: { display: true, text: `${variables[data.value.variable]} (${data.value.unit})` } } },
+    scales: { x: { type: 'linear', grid: { display: false }, ticks: { maxTicksLimit: 7 }, min: data.value.age_start, max: Math.max(data.value.age_end, data.value.age_start + .01), title: { display: true, text: 'Horas desde el inicio de cada proceso' } },
+      y: { grid: { color: '#e8e2dc' }, ticks: { maxTicksLimit: 6 }, title: { display: true, text: `${variables[data.value.variable]} (${data.value.unit})` } } },
     plugins: { legend: { display: false }, tooltip: { callbacks: {
       label: item => `${item.dataset.label}: ${item.parsed.y} ${data.value.unit}`,
       afterLabel: item => [`Observada: ${date(item.raw.observed)}`, `Disponible: ${date(item.raw.available)}`]
@@ -131,28 +131,34 @@ onBeforeUnmount(() => { generation++; controller?.abort(); destroy() })
 
 <template>
   <section class="comparison" aria-label="Comparación de curvas y evidencia manual">
-    <h3>Curvas del proceso</h3>
-    <p>Compara la evolución a la misma edad de fermentación.</p>
+    <header>
+      <div><h2>Evolución de la fermentación</h2><p>Compara las curvas según las horas transcurridas desde el inicio.</p></div>
+      <button class="secondary" v-if="data" type="button" @click="exportEvidence">Exportar evidencia (JSON)</button>
+    </header>
     <form @submit.prevent="load">
       <label>Variable de comparación<select v-model="variable" :disabled="busy"><option v-for="(name, key) in variables" :key="key" :value="key">{{ name }}</option></select></label>
       <label>Proceso de referencia<select v-model="reference" :disabled="busy"><option value="">Solo este proceso</option><option v-for="p in candidates" :key="p.id" :value="p.id">{{ p.codigo_cuba }} · proceso {{ p.id }} · {{ p.estado }}</option></select></label>
-      <LoadingSkeleton layout="line" v-if="loadingReferences" />
-      <button v-if="moreReferences" type="button" :disabled="loadingReferences" @click="referencias()">Cargar más referencias</button>
       <label>Ventana<select v-model="hours" :disabled="busy"><option :value="24">24 horas</option><option :value="48">48 horas</option><option :value="168">7 días</option></select></label>
-      <label>Ver datos hasta (hora local)<input v-model="cutoff" type="datetime-local" :max="maxCutoff" :disabled="busy" /><small>Vacío: hasta ahora</small></label>
+      <label>Corte local (opcional)<input v-model="cutoff" type="datetime-local" :max="maxCutoff" :disabled="busy" /></label>
       <button :disabled="busy">{{ busy ? 'Consultando…' : 'Aplicar filtros' }}</button>
-      <button v-if="cutoff" type="button" :disabled="busy" @click="cutoff = ''; load()">Volver a ahora</button>
     </form>
+    <div class="extra" v-if="moreReferences || cutoff">
+      <button v-if="moreReferences" class="secondary" type="button" :disabled="loadingReferences" @click="referencias()">Cargar más referencias</button>
+      <button v-if="cutoff" class="secondary" type="button" :disabled="busy" @click="cutoff = ''; load()">Volver a ahora</button>
+    </div>
     <div v-if="busy" class="plot"><LoadingSkeleton layout="chart" /></div>
     <p v-if="error" role="alert">{{ error }}</p>
     <template v-if="data">
-      <button type="button" :disabled="busy" @click="exportEvidence">Exportar evidencia consultada (JSON)</button>
+      <div class="chart-title"><h3>{{ variables[data.variable] }} ({{ data.unit }})</h3>
+        <span v-for="(series, index) in data.processes" :key="series.process_id" :class="{ reference: index }">{{ series.tank }} · #{{ series.process_id }}</span>
+      </div>
 
       <p v-if="exportMessage" role="status">{{ exportMessage }}</p>
-      <p>Corte: {{ date(data.as_of) }} · intervalo de edad: {{ data.age_start.toFixed(2) }}–{{ data.age_end.toFixed(2) }} h. Se aplica a las mediciones y, cuando existe, a su hora de recepción.</p>
+
 
       <p v-if="!data.processes.some(p => p.segments.length || p.manual.length)" role="status">No hay lecturas en este intervalo. Prueba otra ventana o fecha de corte.</p>
       <div class="plot"><canvas ref="canvas" role="img" :aria-label="`Comparación de ${variables[data.variable]} por horas de proceso. Revisa procedencia, cobertura y tabla de evidencia debajo.`" /></div>
+      <p class="caption">Corte: {{ date(data.as_of) }} · intervalo de edad: {{ data.age_start.toFixed(2) }}–{{ data.age_end.toFixed(2) }} h. Se aplica a las mediciones y, cuando existe, a su hora de recepción.</p>
       <article v-for="(process, index) in data.processes" :key="process.process_id" :class="index ? 'reference' : 'main'">
         <h4>{{ index ? 'Referencia · azul' : 'Principal · burdeos' }}: {{ process.tank }} · proceso {{ process.process_id }}</h4>
         <p>Inicio: {{ date(process.process_start) }} · estado actual: {{ process.current_state }} · orígenes automáticos: {{ process.sources.join(', ') || 'sin registros' }}</p>
@@ -177,11 +183,31 @@ onBeforeUnmount(() => { generation++; controller?.abort(); destroy() })
 
 <style scoped>
 .comparison { background: #fff; color: #342832; border: 1px solid #d8c8ce; padding: 20px; border-radius: 12px; margin: 20px 0; }
-h3, h4 { margin: 0 0 12px; } p, li, summary { font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
+h2, h3, h4, p { margin: 0; } p, li, summary { font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
 form { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; align-items: end; }
 label { display: grid; gap: 5px; font-size: 14px; } input, select { width: 100%; min-width: 0; box-sizing: border-box; padding: 9px; background: white; color: #342832; border: 1px solid #8a7b85; border-radius: 6px; font: inherit; }
 button { background: #66324c; color: white; border: 0; border-radius: 6px; padding: 10px; cursor: pointer; } button:disabled { opacity: .5; cursor: default; }
-.plot { position: relative; height: 330px; margin: 20px 0; } article { border-left: 4px solid #76263d; padding: 12px; margin: 12px 0; } article.reference { border-color: #21758a; }
 .table-wrap { overflow-x: auto; } table { border-collapse: collapse; width: 100%; font-size: 13px; } th, td { text-align: left; padding: 10px; border-bottom: 1px solid #d8c8ce; vertical-align: top; } td { min-width: 135px; overflow-wrap: anywhere; }
 [role=alert] { color: #9a193f; } :focus-visible { outline: 3px solid #2185a3; outline-offset: 3px; }
+header, .chart-title, .extra { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem 1.5rem; }
+header { justify-content: space-between; }
+h2 { font: 400 clamp(1.9rem,3vw,2.5rem)/1.15 var(--sidebar-display); }
+header p, .caption { color: #695d61; }
+.comparison { container-type: inline-size; display: grid; min-width: 0; gap: 1.25rem; margin: 0; background: #fffdf9; padding: clamp(1rem,3vw,2.2rem); }
+form { grid-template-columns: repeat(3,minmax(0,1fr)) minmax(13rem,1.3fr) auto; padding-block: 1.25rem; border-block: 1px solid #dbd2cc; }
+form label { min-width: 0; font-weight: 600; }
+input, select, button { box-sizing: border-box; height: 2.75rem; font: inherit; }
+button { font-weight: 600; padding-inline: 1rem; }
+.secondary { border: 1px solid #c6b6bc; background: transparent; color: #71384e; }
+button:hover:enabled { filter: brightness(.92); }
+.chart-title h3 { margin-right: auto; }
+.chart-title span { display: inline-flex; align-items: center; gap: .45rem; font-size: .85rem; }
+.chart-title span::before { content: ''; width: 1.6rem; border-top: 3px solid #76263d; }
+.chart-title .reference::before { border-top: 3px dashed #21758a; }
+.plot { position: relative; height: clamp(16rem,32vh,25rem); margin: 0; min-width: 0; }
+article { border: 0; background: #f5f0ea; border-radius: 10px; margin: 0; padding: 1rem; }
+article h4 { margin-bottom: .5rem; }
+summary { cursor: pointer; color: #763c51; }
+@container (max-width: 54rem) { form { grid-template-columns: repeat(2,minmax(0,1fr)); } form button { justify-self: start; } }
+@container (max-width: 29rem) { form { grid-template-columns: minmax(0,1fr); } }
 </style>

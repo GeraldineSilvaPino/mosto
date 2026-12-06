@@ -3,6 +3,7 @@ import { computed, ref, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   LayoutDashboard,
+  History,
   Cylinder,
   RadioTower,
   SlidersHorizontal,
@@ -133,7 +134,8 @@ const navSections = [
   {
     title: 'Operación',
     items: [
-      { id: '05', name: 'Bitácora Enológica', path: '/bitacora', icon: ClipboardList }
+      { id: '04', name: 'Historial', path: '/procesos', icon: History },
+      { id: '05', name: 'Bitácora', path: '/bitacora', icon: ClipboardList }
     ]
   },
   {
@@ -179,7 +181,7 @@ const navSections = [
           :title="item.name"
           :aria-label="item.name"
           class="nav-link"
-          :class="{ active: route.path === item.path || (item.path === '/cuba-detalle' && route.name === 'CubaDetailParam') }"
+          :class="{ active: route.path === item.path || (item.path === '/procesos' && route.path.startsWith('/procesos/')) || (item.path === '/cuba-detalle' && route.name === 'CubaDetailParam') }"
         >
           <component :is="item.icon" :size="16" :stroke-width="1.8" class="nav-link-icon" />
           <span>{{ item.name }}</span>

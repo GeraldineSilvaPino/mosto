@@ -103,7 +103,7 @@ def recorrido(url):
         for ruta, titulo, accion in [
             ("/dispositivos", "Dispositivos IoT", "Registrar dispositivo"),
             ("/perfiles-umbrales", "Perfil y umbrales", "Nuevo perfil"),
-            ("/bitacora", "Bitácora de bodega", "Nueva entrada"),
+            ("/bitacora", "Bitácora", "Nueva entrada"),
         ]:
             lector.goto(url + ruta, wait_until="networkidle")
             expect(lector.get_by_role("heading", name=titulo, exact=True)).to_be_visible()
@@ -113,10 +113,29 @@ def recorrido(url):
             expect(lector.get_by_role("heading", name="Acceso restringido")).to_be_visible()
         page.goto(url + "/perfiles-umbrales", wait_until="networkidle")
         expect(page.get_by_role("button", name="Editar umbrales")).to_have_count(0)
-        page.goto(url + "/procesos/3")
-        tabla = page.get_by_role("table", name=re.compile("Fermentaciones"))
-        expect(tabla.get_by_role("row").filter(has_text="SIM-03")).to_contain_text("En curso")
-        page.get_by_role("link", name="Bitácora de la fermentación").click()
+        page.goto(url + "/procesos")
+        page.get_by_role("link", name=re.compile("^SIM-03 ")).click()
+        expect(page.get_by_role("heading", name="Fermentaciones de SIM-03")).to_be_visible()
+        page.get_by_role("link", name=re.compile("^Fermentación #3 ")).click()
+        expect(page).to_have_url(url + "/procesos/3")
+        expect(page.get_by_role("heading", name="SIM-03 · Fermentación #3")).to_be_visible()
+        expect(page.get_by_role("button", name="Registrar medición manual")).to_have_count(0)
+        expect(page.get_by_role("button", name="Proponer una intervención")).to_have_count(0)
+        expect(page.locator(".plot canvas")).to_be_visible()
+        page.get_by_role("button", name=re.compile("^Ver lecturas")).click()
+        expect(page.locator(".readings table tbody tr").first).to_be_visible()
+        page.get_by_label("Hasta", exact=True).fill("2000-01-01")
+        expect(page.get_by_text("Sin lecturas en las fechas seleccionadas.")).to_be_visible()
+        exportadas = comprobar_csv(page, re.compile("Descargar todas las lecturas"))
+        assert exportadas and all(str(r["Proceso"]) == "3" for r in exportadas)
+        page.get_by_role("button", name="Ver proceso completo").click()
+        for width in (390, 1366):
+            page.set_viewport_size({"width": width, "height": 900})
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            if os.getenv("MOSTO_CAPTURAS_ENSAYO"):
+                page.screenshot(path=str(Path(os.environ["MOSTO_CAPTURAS_ENSAYO"]) / f"fermentacion-{width}.png"))
+        expect(page.get_by_role("link", name="Bitácora de la fermentación")).to_have_count(0)
+        page.goto(url + "/bitacora?proceso=3")
         page.get_by_role("button", name="Nueva entrada").click()
         page.get_by_label("Tipo de entrada", exact=True).select_option("remontaje")
         page.get_by_label("Dosis o cantidad aplicada").fill("50 L")

@@ -170,7 +170,7 @@ async function saveEntry() {
 <template>
   <div class="binnacle">
     <header class="page-head">
-      <div><h1>Bitácora de bodega</h1><p>Observaciones e intervenciones por jornada</p></div>
+      <div><h1>Bitácora</h1><p>Observaciones e intervenciones por jornada</p></div>
       <button v-if="sePuedeEscribir" aria-haspopup="dialog" type="button" class="wine-button" :aria-expanded="writing" @click="openWriter">
         <PenLine :size="16" aria-hidden="true"/>Nueva entrada
       </button>
