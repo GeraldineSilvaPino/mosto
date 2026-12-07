@@ -156,27 +156,36 @@ def scope_predicates(ctx):
     }
 
 
+@lru_cache(maxsize=128)
+def _scope_options(context):
+    # Cache SQL expressions only. Membership and row visibility are checked on every request.
+    predicates = scope_predicates(context)
+    options = tuple(with_loader_criteria(model, predicate, include_aliases=True,
+                                         propagate_to_loaders=False)
+                    for model, predicate in predicates.items())
+    return frozenset(predicates) | {m.Rol, m.Cepa, m.TipoMaterialCuba, m.ModeloDispositivo}, options
+
+
 def install_scope(db, context):
     db.info["access"] = context
-    predicates = scope_predicates(context)
+    permitted, options = _scope_options(context)
 
     def filter_queries(state):
         if not state.is_select or not state.is_orm_statement:
             raise HTTPException(403, "La sesión de negocio no permite SQL directo ni mutaciones masivas")
-        catalogs = {m.Rol, m.Cepa, m.TipoMaterialCuba, m.ModeloDispositivo}
-        if any(mapper.class_ not in predicates and mapper.class_ not in catalogs
-               for mapper in state.all_mappers):
+        if any(mapper.class_ not in permitted for mapper in state.all_mappers):
             raise HTTPException(403, "Entidad sin política de acceso")
-        state.statement = state.statement.options(*(
-            with_loader_criteria(model, predicate, include_aliases=True,
-                                 propagate_to_loaders=False)
-            for model, predicate in predicates.items()))
-
-    def visible(model, key):
-        if key is None or db.query(model.id).filter(model.id == key).first() is None:
-            raise HTTPException(404, "Referencia inexistente o fuera del ámbito autorizado")
+        state.statement = state.statement.options(*options)
 
     def validate_flush(session, *_):
+        references = {}
+        process_pairs = set()
+
+        def visible(model, key):
+            if key is None:
+                raise HTTPException(404, "Referencia inexistente o fuera del ámbito autorizado")
+            references.setdefault(model, set()).add(key)
+
         changed = session.new.union(session.dirty).union(session.deleted)
         if changed and not context.writable:
             raise HTTPException(403, "Esta sesión es de solo lectura")
@@ -269,10 +278,22 @@ def install_scope(db, context):
             if isinstance(obj, m.BitacoraIntervencion) and obj.usuario_id != context.user_id:
                 raise HTTPException(403, "El autor debe ser el usuario autenticado")
             if isinstance(obj, m.ProcesoFermentacion) and obj.perfil_id:
-                cube = db.query(m.Cuba).filter_by(id=obj.cuba_id).one()
-                profile = db.query(m.PerfilFermentacion).filter_by(id=obj.perfil_id).one()
-                if cube.bodega_id != profile.bodega_id:
-                    raise HTTPException(409, "Cuba y perfil deben pertenecer a la misma bodega")
+                process_pairs.add((obj.cuba_id, obj.perfil_id))
+
+        warehouses = {}
+        for model, keys in references.items():
+            check_warehouse = bool(process_pairs) and model in (m.Cuba, m.PerfilFermentacion)
+            columns = (model.id, model.bodega_id) if check_warehouse else (model.id,)
+            found = set()
+            for row in db.query(*columns).filter(model.id.in_(keys)):
+                found.add(row[0])
+                if check_warehouse:
+                    warehouses[model, row[0]] = row[1]
+            if found != keys:
+                raise HTTPException(404, "Referencia inexistente o fuera del ámbito autorizado")
+        for cube_id, profile_id in process_pairs:
+            if warehouses.get((m.Cuba, cube_id)) != warehouses.get((m.PerfilFermentacion, profile_id)):
+                raise HTTPException(409, "Cuba y perfil deben pertenecer a la misma bodega")
 
     event.listen(db, "do_orm_execute", filter_queries)
     event.listen(db, "before_flush", validate_flush)
@@ -284,9 +305,8 @@ def activate_web_role(db, company_id, *, platform=False):
         return
 
     def configure(connection):
-        connection.exec_driver_sql("SET LOCAL ROLE mosto_web")
         connection.execute(text(
-            "SELECT set_config('mosto.empresa', :company, true), "
+            "SELECT set_config('role', 'mosto_web', true), set_config('mosto.empresa', :company, true), "
             "set_config('mosto.ambito', :scope, true)"
         ), {"company": str(company_id or ""), "scope": "plataforma" if platform else "empresa"})
 

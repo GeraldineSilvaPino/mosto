@@ -108,8 +108,6 @@ def actualizar_configuracion_empresa(payload: EmpresaUpdateIn, db: Session = Dep
     except IntegrityError:
         db.rollback()
         raise HTTPException(409, "Los datos de empresa o bodega coinciden con otro registro")
-    db.refresh(empresa)
-    db.refresh(bodega)
 
     return obtener_configuracion_empresa(db=db)
 

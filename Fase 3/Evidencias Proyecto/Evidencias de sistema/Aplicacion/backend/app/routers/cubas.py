@@ -224,16 +224,20 @@ def _lectura_utilizable():
 
 def _ultimas_por_canal(db, proceso_id, corte):
     lectura = LecturaTelemetria
+    nombres = ("temp_mosto", "brix", "ph", "densidad_sg")
+    recientes = [
+        select(lectura.id).where(lectura.fermentacion_id == proceso_id, lectura.timestamp <= corte,
+                                _lectura_utilizable(), getattr(lectura, canal).isnot(None))
+        .order_by(lectura.timestamp.desc(), lectura.id.desc()).limit(1).correlate(None).scalar_subquery()
+        for canal in nombres
+    ]
+    filas = db.query(lectura).filter(lectura.id.in_(recientes)).order_by(lectura.timestamp.desc(), lectura.id.desc())
     canales = {}
-    for canal in ("temp_mosto", "brix", "ph", "densidad_sg"):
-        columna = getattr(lectura, canal)
-        fila = db.query(columna, lectura.timestamp, lectura.origen_dato).filter(
-            lectura.fermentacion_id == proceso_id, lectura.timestamp <= corte,
-            _lectura_utilizable(), columna.isnot(None)
-        ).order_by(lectura.timestamp.desc(), lectura.id.desc()).first()
-        if fila:
-            canales[canal] = {"valor": float(fila[0]), "fecha": aware(fila.timestamp),
-                              "origen": fila.origen_dato}
+    for fila in filas:
+        for canal in nombres:
+            valor = getattr(fila, canal)
+            if canal not in canales and valor is not None:
+                canales[canal] = {"valor": float(valor), "fecha": aware(fila.timestamp), "origen": fila.origen_dato}
     return canales
 
 
