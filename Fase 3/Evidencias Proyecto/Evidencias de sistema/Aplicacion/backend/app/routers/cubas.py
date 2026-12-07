@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import and_, desc, func, or_, select
 from pydantic import AwareDatetime
 
+from app.simulation.assigned import fixed_devices
 from app.database import settings
 from app.services.demo_access import require_demo_mode, require_legacy_tank
 from app.services.access import business_db
@@ -264,11 +265,17 @@ def _consultar_cubas(db: Session, *, incluir_prediccion: bool, cuba_id: Optional
             MensajeTelemetria.fermentacion_id == ProcesoFermentacion.id).exists()
         consulta = consulta.add_columns(mensajes.label("tiene_mensajes"))
 
+    esp32 = (select(AsignacionDispositivo.dispositivo_id).join(Dispositivo)
+             .where(AsignacionDispositivo.cuba_id == Cuba.id, AsignacionDispositivo.activo,
+                    Dispositivo.id.in_(fixed_devices())).order_by(AsignacionDispositivo.id).limit(1)
+             .correlate(Cuba).scalar_subquery())
+    consulta = consulta.add_columns(esp32.label("esp32_fijo_id"))
     resultado = []
     for fila in consulta.all():
         cuba, proceso, lectura, ajuste = fila[:4]
         pred = _calcular_prediccion_ml(db, proceso, fila.tiene_mensajes) if incluir_prediccion and proceso else None
         ficha = _mapear_cuba_out(cuba, proceso, lectura, pred, ajuste)
+        ficha.esp32_fijo_id = fila.esp32_fijo_id
         if proceso and cuba_id is not None:
             ficha.mediciones_por_canal = _ultimas_por_canal(db, proceso.id, corte)
         resultado.append(ficha)

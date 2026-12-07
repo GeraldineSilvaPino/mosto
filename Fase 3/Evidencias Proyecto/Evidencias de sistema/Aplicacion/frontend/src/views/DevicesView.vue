@@ -2,14 +2,15 @@
 import { usePermisos } from '../services/permisos'
 const { puede } = usePermisos()
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ArrowRight, BatteryWarning, ChevronDown, ChevronLeft, ChevronRight, Cylinder, Link, Plus, RadioTower, RefreshCw, Search, SignalLow, Unlink, WifiOff, Wrench, X } from 'lucide-vue-next'
-import masterService from '../services/masterService'
+import { ArrowRight, BatteryWarning, ChevronDown, ChevronLeft, ChevronRight, Cylinder, Link, RadioTower, RefreshCw, Search, SignalLow, Unlink, WifiOff, Wrench, X } from 'lucide-vue-next'
+import authService from '../services/authService'
 import deviceService from '../services/deviceService'
 import cubaService from '../services/cubaService'
 
 const devices = ref([])
 const tanks = ref([])
 const destinos = computed(() => tanks.value.filter(t => puede('dispositivos', t.bodega_id)))
+const destinosLibres = computed(() => destinos.value.filter(t => !t.esp32_fijo_id))
 const ready = ref(false)
 const tanksReady = ref(false)
 const loading = ref(false)
@@ -17,14 +18,19 @@ const loadError = ref('')
 const tankError = ref('')
 const feedback = ref('')
 const query = ref('')
-const sensor = ref('')
+const warehouse = ref('')
+const bodegas = authService.obtenerUsuarioSesion()?.memberships || []
+const selectableTanks = computed(() => tanks.value.filter(t => !warehouse.value || String(t.bodega_id) === warehouse.value))
+const tankIds = computed(() => new Set(selectableTanks.value.map(t => String(t.id))))
+function selectWarehouse() {
+  tankFilter.value = ''
+}
 const state = ref('')
 const tankFilter = ref('')
 const register = ref(null)
 const page = ref(0)
 const pageSize = 4
-const sensorNames = { DS18B20: 'Temperatura', 'MPU-6050': 'Inclinómetro', 'PH-4502C': 'pH', DUAL: 'Sensor dual' }
-const states = { online: 'En línea', offline: 'Desconectado', maintenance: 'En mantención', inactive: 'Inactivo' }
+const states = { standby: 'En espera de fermentación', online: 'En línea', offline: 'Desconectado', maintenance: 'En mantención', inactive: 'Inactivo' }
 const stateName = d => states[d.status] || d.statusLabel || 'Sin estado'
 const location = d => d.assignedCubaName || d.assignedCubaCode || 'Sin cuba asignada'
 const origin = d => ({ fisico: 'Físico', simulado: 'Simulado' })[d.source] || 'Sin aprovisionar'
@@ -47,18 +53,23 @@ const coverage = computed(() => tanks.value.map(tank => {
   const nodes = devices.value.filter(d => d.assignedCubaId != null && String(d.assignedCubaId) === String(tank.id))
   return { id: tank.id, code: tank.codigo_cuba || tank.nombre, nodes, online: nodes.filter(d => d.status === 'online').length }
 }).sort((a,b) => a.online - b.online || a.code.localeCompare(b.code, 'es', { numeric: true })))
+function coverageLabel(c) {
+  if (!c.nodes.length) return 'Sin equipo'
+  if (c.nodes.length === 1) return stateName(c.nodes[0])
+  return c.online + ' de ' + c.nodes.length + ' en línea'
+}
 const onlineCount = computed(() => devices.value.filter(d => d.status === 'online').length)
 const disconnectedCount = computed(() => devices.value.filter(d => d.status === 'offline').length)
-const lowBatteryCount = computed(() => devices.value.filter(d => d.batteryLevel != null && d.batteryLevel < 20).length)
-const filtersActive = computed(() => Boolean(query.value || sensor.value || state.value || tankFilter.value))
+const standbyCount = computed(() => devices.value.filter(d => d.status === 'standby').length)
+const filtersActive = computed(() => Boolean(query.value || warehouse.value || state.value || tankFilter.value))
 const filtered = computed(() => devices.value.filter(d => {
   const needle = query.value.trim().toLowerCase()
-  if (sensor.value && sensor.value !== d.sensorType) return false
+  if (warehouse.value && !tankIds.value.has(String(d.assignedCubaId))) return false
   if (state.value && state.value !== d.status) return false
   if (tankFilter.value && tankFilter.value !== String(d.assignedCubaId ?? 'none')) return false
   return !needle || [d.code,d.name,d.mac,d.ipAddress,d.sensorType,location(d)].some(v => v?.toLowerCase().includes(needle))
 }))
-function resetFilters() { query.value = sensor.value = state.value = tankFilter.value = '' }
+function resetFilters() { query.value = warehouse.value = state.value = tankFilter.value = '' }
 async function filterTank(id) {
   resetFilters()
   tankFilter.value = String(id)
@@ -94,15 +105,12 @@ const puedeGestionar = computed(() => active.value?.assignedCubaId == null
   : destinos.value.some(t => t.id === active.value.assignedCubaId))
 const saving = ref(false)
 const formError = ref('')
-const modelos = ref([])
-const cargandoModelos = ref(false)
 const estadosEquipo = { activo: 'Activo', inactivo: 'Inactivo', mantencion: 'En mantención' }
 const confirmacion = ref(null)
 const asignacionAlEditar = ref(null)
-const freshDraft = () => ({ mac: '', modelId: '', sensorType: 'DS18B20', cubaId: '', estado: 'activo', firmware: '' })
-const draft = ref(freshDraft())
+const draft = ref({})
 const destination = ref('')
-const modalTitle = computed(() => ({ detail: active.value?.code, pair: 'Registrar dispositivo', edit: 'Editar equipo', assign: 'Asignar cuba', unlink: 'Desvincular dispositivo' })[mode.value])
+const modalTitle = computed(() => ({ detail: active.value?.code, edit: 'Editar equipo', assign: 'Asignar cuba', unlink: 'Desvincular dispositivo' })[mode.value])
 function changeMode(next) {
   formError.value = ''
   mode.value = next
@@ -115,26 +123,10 @@ function changeMode(next) {
 }
 async function openDialog(next, device) {
   activeId.value = device?.id ?? null
-  draft.value = freshDraft()
   feedback.value = ''
   changeMode(next)
   await nextTick()
   modal.value?.showModal()
-  if (next === 'pair') await cargarModelos()
-}
-async function cargarModelos() {
-  if (cargandoModelos.value) return
-  cargandoModelos.value = true
-  formError.value = ''
-  modelos.value = []
-  try {
-    modelos.value = await masterService.listarModelosDispositivo()
-    if (!modelos.value.length) formError.value = 'El catálogo aún no tiene modelos registrados.'
-  } catch {
-    formError.value = 'No se pudo consultar el catálogo de modelos.'
-  } finally {
-    cargandoModelos.value = false
-  }
 }
 function closeDialog() {
   if (saving.value) return
@@ -148,12 +140,7 @@ async function submit() {
   formError.value = ''
   try {
     let updated
-    if (mode.value === 'pair') {
-      const mac = draft.value.mac.trim().toUpperCase()
-      // El servidor asigna código y nombre; el contrato de alta aún exige ambos campos.
-      updated = await deviceService.registrarDispositivo({ ...draft.value, mac, code: mac, name: draft.value.sensorType, cubaId: draft.value.estado === 'activo' && draft.value.cubaId || null })
-      feedback.value = 'Dispositivo registrado.'
-    } else if (mode.value === 'edit') {
+    if (mode.value === 'edit') {
       updated = await deviceService.editar(activeId.value, { estado: draft.value.estado, firmware: draft.value.firmware || null,
         confirmar_asignacion_id: confirmacion.value ? asignacionAlEditar.value : null })
       feedback.value = 'Equipo actualizado.'
@@ -183,7 +170,6 @@ async function submit() {
       <div><h1>Dispositivos IoT</h1><p>Conectividad y cobertura de las cubas</p></div>
       <div class="actions">
         <button class="button" :disabled="loading" @click="load"><RefreshCw :size="15"/>{{ loading ? 'Actualizando…' : 'Actualizar' }}</button>
-        <button v-if="puede('dispositivos')" class="button primary" @click="openDialog('pair')"><Plus :size="16"/>Registrar dispositivo</button>
       </div>
     </header>
     <p v-if="loadError || tankError" class="error" role="alert">{{ loadError }} {{ tankError }} <button class="link" @click="load">Reintentar</button></p>
@@ -211,12 +197,12 @@ async function submit() {
       </section>
       <section class="coverage" aria-labelledby="coverage-title">
         <header class="section-head"><h2 id="coverage-title">Cobertura por cuba</h2><RadioTower :size="20" aria-hidden="true"/></header>
-        <p v-if="ready && tanksReady">{{ coverage.filter(c => c.online).length }} de {{ coverage.length }} cubas con equipos en línea</p>
+        <p v-if="ready && tanksReady">{{ coverage.filter(c => c.nodes.length).length }} de {{ coverage.length }} cubas con equipo instalado</p>
         <ul v-if="ready && coverage.length" class="coverage-list">
           <li v-for="c in coverage" :key="c.id">
-            <button @click="filterTank(c.id)" :aria-label="'Ver equipos de ' + c.code + ', ' + c.online + ' de ' + c.nodes.length + ' en línea'">
+            <button @click="filterTank(c.id)" :aria-label="'Ver equipos de ' + c.code + ', ' + coverageLabel(c)">
               <b>{{ c.code }}</b><span class="node-marks" aria-hidden="true"><i v-for="d in c.nodes.slice(0,8)" :key="d.id" :class="{connected:d.status === 'online'}"></i></span>
-              <span>{{ c.nodes.length ? c.online + ' / ' + c.nodes.length : 'Sin equipos' }}</span><ChevronRight :size="14" aria-hidden="true"/>
+              <span>{{ coverageLabel(c) }}</span><ChevronRight :size="14" aria-hidden="true"/>
             </button>
           </li>
         </ul>
@@ -228,19 +214,19 @@ async function submit() {
     <section class="inventory" aria-labelledby="inventory-title">
       <header class="inventory-head">
         <h2 ref="register" id="inventory-title" tabindex="-1">Inventario de equipos</h2>
-        <p v-if="ready">{{ onlineCount }} en línea · {{ disconnectedCount }} desconectados · {{ lowBatteryCount }} con batería baja</p>
+        <p v-if="ready">{{ onlineCount }} en línea · {{ standbyCount }} en espera de fermentación · {{ disconnectedCount }} desconectados</p>
       </header>
       <div class="filters">
         <label class="search"><Search :size="16" aria-hidden="true"/><input v-model="query" aria-label="Buscar dispositivos" type="search" placeholder="Buscar equipo, MAC, IP o cuba"/></label>
-        <label class="select"><select v-model="sensor" aria-label="Tipo de sensor"><option value="">Todos los sensores</option><option v-for="(label,key) in sensorNames" :key="key" :value="key">{{ label }} · {{ key }}</option></select><ChevronDown :size="14"/></label>
+        <label v-if="bodegas.length > 1" class="select"><select v-model="warehouse" aria-label="Bodega" @change="selectWarehouse"><option value="">Todas las bodegas</option><option v-for="b in bodegas" :key="b.bodega_id" :value="String(b.bodega_id)">{{ b.bodega_nombre }}</option></select><ChevronDown :size="14"/></label>
         <label class="select"><select v-model="state" aria-label="Estado del equipo"><option value="">Todos los estados</option><option v-for="(label,key) in states" :key="key" :value="key">{{ label }}</option></select><ChevronDown :size="14"/></label>
-        <label class="select"><select v-model="tankFilter" aria-label="Cuba asignada"><option value="">Todas las cubas</option><option v-for="c in tanks" :key="c.id" :value="String(c.id)">{{ c.nombre || c.codigo_cuba }}</option><option value="none">Sin asignar</option></select><ChevronDown :size="14"/></label>
+        <label class="select"><select v-model="tankFilter" aria-label="Cuba asignada"><option value="">Todas las cubas</option><option v-for="c in selectableTanks" :key="c.id" :value="String(c.id)">{{ c.nombre || c.codigo_cuba }}</option><option v-if="!warehouse && devices.some(d => !d.assignedCubaId)" value="none">Sin asignar</option></select><ChevronDown :size="14"/></label>
         <button v-if="filtersActive" class="link" @click="resetFilters">Limpiar filtros</button>
       </div>
       <ul v-if="filtered.length" class="inventory-list">
         <li v-for="d in filtered" :key="d.id">
           <button class="inventory-row" @click="openDialog('detail',d)">
-            <span class="identity"><b>{{ d.code }}</b><small>{{ d.sensorType }} · {{ origin(d) }}</small></span>
+            <span class="identity"><b>{{ d.code }}</b><small>{{ d.fixedInstallation ? 'ESP32 fijo' : d.sensorType }} · {{ origin(d) }}</small></span>
             <span class="tank">{{ location(d) }}</span>
             <span class="connection"><span class="status" :class="d.status">{{ stateName(d) }}</span><small>{{ d.lastTelemetry }}</small></span>
             <ChevronRight :size="16" aria-hidden="true"/>
@@ -270,7 +256,7 @@ async function submit() {
           <h3>Ficha técnica</h3>
           <dl class="specs">
             <div><dt>Estado administrativo</dt><dd>{{ estadosEquipo[active.estado] }}</dd></div>
-            <div><dt>Sensor</dt><dd>{{ active.sensorLabel || active.sensorType }}</dd></div>
+            <div><dt>{{ active.fixedInstallation ? 'Variables medidas' : 'Sensor' }}</dt><dd>{{ active.sensorLabel || active.sensorType }}</dd></div>
             <div><dt>Modelo</dt><dd>{{ active.model }}</dd></div>
             <div><dt>MAC</dt><dd>{{ active.mac }}</dd></div>
             <div><dt>Origen</dt><dd>{{ origin(active) }}</dd></div>
@@ -279,20 +265,14 @@ async function submit() {
             <div v-if="active.samplingInterval"><dt>Intervalo</dt><dd>{{ active.samplingInterval }}</dd></div>
           </dl>
           <p v-if="active.notes">{{ active.notes }}</p>
-          <footer v-if="puedeGestionar" class="actions">
+          <footer v-if="puedeGestionar && !active.fixedInstallation" class="actions">
             <button class="button" @click="changeMode('edit')">Editar equipo</button>
-            <button v-if="!active.assignedCubaId && active.estado === 'activo'" class="button primary" :disabled="!destinos.length" @click="changeMode('assign')"><Link :size="14"/>Asignar cuba</button>
+            <button v-if="!active.assignedCubaId && active.estado === 'activo'" class="button primary" :disabled="!destinosLibres.length" @click="changeMode('assign')"><Link :size="14"/>Asignar cuba</button>
             <button v-if="active.assignedCubaId" class="button" @click="changeMode('unlink')"><Unlink :size="14"/>Desvincular</button>
           </footer>
         </section>
         <form v-else-if="mode" class="editor" @submit.prevent="submit">
-          <template v-if="mode === 'pair'">
-            <label>Dirección MAC<input v-model.trim="draft.mac" required placeholder="24:6F:28:00:00:01" pattern="([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}" :disabled="saving"/></label>
-            <label>Modelo<LoadingSkeleton layout="control" v-if="cargandoModelos" /><select v-else v-model="draft.modelId" required :disabled="saving || cargandoModelos"><option disabled value="">Seleccionar modelo</option><option v-for="m in modelos" :key="m.id" :value="m.id">{{ [m.marca, m.modelo, m.version].filter(Boolean).join(' · ') }}</option></select></label>
-            <label>Sensor<select v-model="draft.sensorType" :disabled="saving"><option v-for="(label,key) in sensorNames" :key="key" :value="key">{{ label }} · {{ key }}</option></select></label>
-            <label v-if="draft.estado === 'activo'">Cuba<select v-model="draft.cubaId" :disabled="saving"><option value="">Sin asignar</option><option v-for="c in destinos" :key="c.id" :value="c.id">{{ c.nombre || c.codigo_cuba }}</option></select></label>
-          </template>
-          <template v-if="mode === 'pair' || mode === 'edit'">
+          <template v-if="mode === 'edit'">
             <label>Firmware<input v-model.trim="draft.firmware" maxlength="50" :disabled="saving"></label>
             <label>Estado administrativo<select v-model="draft.estado" aria-label="Estado administrativo" :disabled="saving">
               <option v-for="(label, key) in estadosEquipo" :key="key" :value="key">{{ label }}</option>
@@ -301,15 +281,14 @@ async function submit() {
           <label v-if="mode === 'edit' && asignacionAlEditar && draft.estado !== 'activo'" class="wide">
             <input type="checkbox" v-model="confirmacion" required :disabled="saving">Confirmo que se desvincule el equipo de {{ location(active) }}.
           </label>
-          <button v-if="mode === 'pair' && !cargandoModelos && !modelos.length" type="button" class="link" @click="cargarModelos">Actualizar catálogo</button>
           <template v-if="mode === 'assign' && active">
             <p class="wide">{{ active.code }} · {{ location(active) }}</p>
-            <label class="wide">Cuba de destino<select v-model="destination" required :disabled="saving"><option disabled value="">Seleccionar cuba</option><option v-for="c in destinos" :key="c.id" :value="String(c.id)">{{ c.nombre || c.codigo_cuba }}</option></select></label>
+            <label class="wide">Cuba de destino<select v-model="destination" required :disabled="saving"><option disabled value="">Seleccionar cuba</option><option v-for="c in destinosLibres" :key="c.id" :value="String(c.id)">{{ c.nombre || c.codigo_cuba }}</option></select></label>
           </template>
           <p v-if="mode === 'unlink' && active" class="wide">Al desvincular <b>{{ active.code }}</b> de <b>{{ location(active) }}</b>, el equipo quedará disponible para otra cuba.</p>
           <p v-if="tankError && mode !== 'unlink'" class="error wide" role="alert">{{ tankError }} <button type="button" class="link" @click="load">Reintentar</button></p>
           <p v-if="formError" class="error wide" role="alert">{{ formError }}</p>
-          <footer class="actions wide"><button type="button" :disabled="saving" class="button" @click="mode === 'pair' ? closeDialog() : changeMode('detail')">Cancelar</button><button type="submit" class="button primary" :disabled="saving || (mode === 'pair' && !draft.modelId) || (mode === 'assign' && (!destination || destination === String(active?.assignedCubaId)))">{{ saving ? 'Guardando…' : mode === 'edit' ? 'Guardar equipo' : mode === 'unlink' ? 'Confirmar desvinculación' : mode === 'assign' ? 'Confirmar asignación' : 'Registrar equipo' }}</button></footer>
+          <footer class="actions wide"><button type="button" :disabled="saving" class="button" @click="changeMode('detail')">Cancelar</button><button type="submit" class="button primary" :disabled="saving || (mode === 'assign' && (!destination || destination === String(active?.assignedCubaId)))">{{ saving ? 'Guardando…' : mode === 'edit' ? 'Guardar equipo' : mode === 'unlink' ? 'Confirmar desvinculación' : 'Confirmar asignación' }}</button></footer>
         </form>
       </div>
     </dialog>

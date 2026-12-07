@@ -39,6 +39,17 @@ services:
       interval: 10s
       timeout: 6s
       retries: 6
+  assigned-simulator:
+    <<: *api
+    command: python -u -m scripts.simulate_assigned --manifest /fleet/fleet.json --state /state
+    volumes:
+      - ${MOSTO_CA_FILE:-./supabase-ca.crt}:/run/mosto/ca.crt:ro
+      - assigned_device_state:/state
+      - ./backend/artifacts/flota-operacion:/fleet:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+
   watchdog:
     <<: *api
     command: python -u -m scripts.watchdog --interval-seconds 60
@@ -56,3 +67,4 @@ services:
 
 volumes:
   simulator_state:
+  assigned_device_state:

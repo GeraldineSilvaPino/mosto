@@ -124,6 +124,7 @@ class CubaCreateIn(BaseModel):
 
 
 class CubaOut(BaseModel):
+    esp32_fijo_id: Optional[int] = None
     escenarios_demo: bool = False
     material_id: Optional[int] = None
     fecha_instalacion: Optional[date] = None
@@ -339,6 +340,7 @@ class DispositivoEdicionIn(BaseModel):
 
 
 class DispositivoOut(BaseModel):
+    fixedInstallation: bool = False
     estado: EstadoDispositivo
     asignacion_id: Optional[int] = None
     id: int

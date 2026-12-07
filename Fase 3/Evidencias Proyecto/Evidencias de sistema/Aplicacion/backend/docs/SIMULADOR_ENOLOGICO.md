@@ -2,6 +2,14 @@
 
 Entrega local inicial del 15-11-2026, actualizada el 17-11 con fallas programables y recuperación de cola. Sustituye las inyecciones puntuales por trayectorias persistentes que se transmiten por la API HTTP v2. No conecta ni modifica Supabase. Integra [episodios térmicos v2](ALERTAS_V2_Y_EPISODIOS.md), cinética causal y evaluación ML offline; hardware físico y validación ML real siguen pendientes.
 
+## ESP32 fijo por cuba
+
+En el Compose operativo, `MOSTO_DEMO_WAREHOUSE` identifica la empresa de la presentación por una de sus bodegas. El servicio instala un ESP32 simulado por cuba de esa empresa y descubre nuevas cubas periódicamente. Conserva los dispositivos existentes y el manifiesto continúa atendiendo sus lotes originales. Los lotes siguientes usan el mismo equipo, con una curva que arranca en los °Brix del nuevo proceso.
+
+Aplicar como propietario [los permisos de la flota fija](../scripts/permisos_esp32_fijos.sql) en Supabase para permitir la ingesta de los equipos instalados en la empresa de la presentación. Con la cuba vacía el equipo permanece instalado. Iniciar la fermentación habilita la toma de temperatura, °Brix y pH. El cierre detiene la toma para el lote y conserva su historial.
+
+Desde el directorio de la aplicación, `docker compose down` y `docker compose up -d` conservan los volúmenes y la base remota. El emisor fijo reanuda en el intervalo actual de cinco minutos y deja un hueco durante el apagado. Conservar el volumen `assigned_device_state` (credenciales privadas) y `simulator_state` (cola del manifiesto). La opción `down -v` elimina esos volúmenes.
+
 ## Qué está implementado
 
 - Cinco escenarios: evolución sana, choque por frío, estrés por calor, agotamiento de nutrientes y fermentación lenta.

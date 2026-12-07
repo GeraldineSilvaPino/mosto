@@ -23,7 +23,7 @@ class SimulationSpec(BaseModel):
     process_start: AwareDatetime
     seed: int = Field(ge=0, le=2147483647, strict=True)
     scenario: Literal["healthy", "cold_shock", "heat_stress", "nutrient_depletion", "slow"]
-    initial_brix: float = Field(default=24, ge=15, le=30)
+    initial_brix: float = Field(default=24, ge=10, le=35)
     asymptote_brix: float = Field(default=-1, ge=-3, le=3)
     ambient_c: float = Field(default=21, ge=15, le=27)
     fault_at_hours: float = Field(default=60, ge=24, le=240)

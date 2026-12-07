@@ -1271,6 +1271,12 @@ onBeforeUnmount(() => {
             <span>Iniciar Fermentación</span>
           </button>
 
+          <span v-if="cuba?.esp32_fijo_id" class="estado-cuba" role="status">
+            ESP32 fijo · DEV-{{ String(cuba.esp32_fijo_id).padStart(2, '0') }} · pH, °Brix y temperatura
+            <template v-if="!tieneProcesoActivo"> · En espera de fermentación</template>
+            <template v-else-if="temperaturaActual === null"> · Esperando primera lectura</template>
+          </span>
+
           <!-- Botón Finalizar Fermentación (Disponible cuando hay proceso activo) -->
           <button
             v-if="puedeOperar && tieneProcesoActivo"

@@ -9,6 +9,9 @@ from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import and_, func, select
 from sqlalchemy.exc import IntegrityError
 
+import os
+from app.simulation.assigned import fixed_devices
+from app.models import Bodega
 from app.services.telemetry_v2 import aware as utc_aware
 from app.services.access import business_db
 from app.models import (
@@ -63,7 +66,8 @@ def _inventario(db):
     lectura = (select(LecturaTelemetria.id).where(LecturaTelemetria.dispositivo_id == Dispositivo.id)
         .order_by(LecturaTelemetria.timestamp.desc(), LecturaTelemetria.id.desc())
         .limit(1).correlate(Dispositivo).scalar_subquery())
-    return (db.query(Dispositivo, AsignacionDispositivo, TelemetriaEstadoNodo, LecturaTelemetria)
+    return (db.query(Dispositivo, AsignacionDispositivo, TelemetriaEstadoNodo, LecturaTelemetria,
+                     Dispositivo.id.in_(fixed_devices()))
         .select_from(Dispositivo)
         .outerjoin(AsignacionDispositivo, and_(AsignacionDispositivo.dispositivo_id == Dispositivo.id,
                                                AsignacionDispositivo.activo.is_(True),
@@ -73,7 +77,7 @@ def _inventario(db):
         .options(joinedload(Dispositivo.modelo), joinedload(AsignacionDispositivo.cuba)))
 
 
-def _mapear_dispositivo_out(d, asignacion_activa, ultimo_estado_nodo, ultima_lectura) -> DispositivoOut:
+def _mapear_dispositivo_out(d, asignacion_activa, ultimo_estado_nodo, ultima_lectura, fijo=False) -> DispositivoOut:
     cuba_asignada = asignacion_activa.cuba if asignacion_activa else None
 
     # Determinar la marca temporal más reciente de conexión
@@ -106,6 +110,9 @@ def _mapear_dispositivo_out(d, asignacion_activa, ultimo_estado_nodo, ultima_lec
         else:
             status = "offline"
             status_label = "Desconectado"
+
+    if fijo and cuba_asignada and cuba_asignada.estado_operativo == "disponible":
+        status, status_label = "standby", "En espera de fermentación"
 
     # Si el estado administrativo de la BD es mantención, prevalece
     if d.estado == "mantencion":
@@ -149,11 +156,12 @@ def _mapear_dispositivo_out(d, asignacion_activa, ultimo_estado_nodo, ultima_lec
     return DispositivoOut(
         id=d.id, estado=d.estado, asignacion_id=asignacion_activa.id if asignacion_activa else None,
         code=f"DEV-{d.id:02d}",
-        name=f"Nodo {sensor_type} ({cuba_asignada.codigo if cuba_asignada else 'Sin Asignar'})",
+        name=f"ESP32 fijo · {cuba_asignada.codigo}" if fijo and cuba_asignada else f"Nodo {sensor_type} ({cuba_asignada.codigo if cuba_asignada else 'Sin Asignar'})",
         mac=d.mac_address,
         model=modelo_nombre,
         sensorType=sensor_type,
-        sensorLabel=sensor_label,
+        fixedInstallation=bool(fijo and cuba_asignada),
+        sensorLabel="Temperatura, °Brix y pH" if fijo and cuba_asignada else sensor_label,
         assignedCubaId=cuba_asignada.id if cuba_asignada else None,
         assignedCubaCode=cuba_asignada.codigo if cuba_asignada else None,
         assignedCubaName=f"Cuba {cuba_asignada.codigo}" if cuba_asignada else None,
@@ -228,6 +236,8 @@ def crear_dispositivo(payload: DispositivoCreateIn, db: Session = Depends(busine
         cuba = db.query(Cuba).filter_by(id=cuba_id).first()
         if cuba is None:
             raise HTTPException(404, "Cuba no encontrada")
+    if cuba is not None:
+        _comprobar_destino(db, cuba)
     nuevo_dispositivo = Dispositivo(
         mac_address=mac_clean, tipo_dispositivo=payload.sensorType,
         firmware_version=payload.firmware or None, estado=payload.estado,
@@ -266,6 +276,21 @@ def _asignacion_actual(db, ident):
     return db.query(AsignacionDispositivo).filter_by(dispositivo_id=ident, activo=True).one_or_none()
 
 
+def _proteger_instalacion(db, equipo):
+    if db.query(Dispositivo.id).filter(Dispositivo.id == equipo.id, Dispositivo.id.in_(fixed_devices())).first():
+        raise HTTPException(409, "El ESP32 está instalado permanentemente en su cuba")
+
+
+def _comprobar_destino(db, cuba):
+    base = os.getenv("MOSTO_DEMO_WAREHOUSE", "")
+    if base.isdigit() and db.query(Bodega.id).filter_by(id=int(base), empresa_id=cuba.bodega.empresa_id).first():
+        raise HTTPException(409, "Esta cuba recibe su ESP32 automáticamente")
+    if db.query(AsignacionDispositivo.id).join(Dispositivo).filter(
+        AsignacionDispositivo.cuba_id == cuba.id, AsignacionDispositivo.activo,
+        Dispositivo.id.in_(fixed_devices())).first():
+        raise HTTPException(409, "La cuba ya tiene un ESP32 fijo")
+
+
 def _cerrar_asignacion(asignacion):
     fin = datetime.now(timezone.utc)
     inicio = asignacion.asignado_en
@@ -280,6 +305,7 @@ def _cerrar_asignacion(asignacion):
 @router.patch("/{dispositivo_id}", response_model=DispositivoOut)
 def editar_dispositivo(dispositivo_id: int, payload: DispositivoEdicionIn, db: Session = Depends(business_db("devices"))):
     equipo = _bloquear_dispositivo(db, dispositivo_id)
+    _proteger_instalacion(db, equipo)
     if payload.estado != "activo":
         actual = _asignacion_actual(db, equipo.id)
         if actual:
@@ -311,6 +337,7 @@ def vincular_dispositivo(payload: DispositivoVincularIn, db: Session = Depends(b
 
     if _asignacion_actual(db, d.id):
         raise HTTPException(409, "Desvincula el dispositivo antes de asignarlo a otra cuba")
+    _comprobar_destino(db, c)
     nueva_asignacion = AsignacionDispositivo(
         dispositivo_id=d.id,
         cuba_id=c.id,
@@ -329,6 +356,7 @@ def vincular_dispositivo(payload: DispositivoVincularIn, db: Session = Depends(b
 def desvincular_dispositivo(payload: DispositivoDesvincularIn, db: Session = Depends(business_db("devices"))):
     """Libera un dispositivo cerrando su asignación activa."""
     d = _bloquear_dispositivo(db, payload.dispositivo_id)
+    _proteger_instalacion(db, d)
     actual = _asignacion_actual(db, d.id)
     if actual:
         _cerrar_asignacion(actual)
