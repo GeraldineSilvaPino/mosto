@@ -148,8 +148,8 @@ const navSections = [
   {
     title: 'Administración', admin: true,
     items: [
-      { id: '08', name: 'Usuarios y Roles', path: '/usuarios', icon: UsersRound },
-      { id: '09', name: 'Configuración Viña', path: '/configuracion-empresa', icon: Building2 }
+      { id: '08', name: 'Usuarios', path: '/usuarios', icon: UsersRound },
+      { id: '09', name: 'Configuración', path: '/configuracion-empresa', icon: Building2 }
     ]
   }
 ]
@@ -159,7 +159,7 @@ const navSections = [
   <aside class="sidebar">
     <!-- Selector de Bodega / Entidad Superior -->
     <div class="sidebar-header">
-      <div class="workspace-selector">
+      <RouterLink class="workspace-selector" :to="{ name: 'Dashboard' }" :aria-label="'Mosto · ' + displayName + ' · Ir al dashboard'">
         <div class="workspace-info">
           <img class="workspace-badge-icon" src="../assets/mosto.svg" alt="" width="33" height="33" />
           <div class="workspace-text">
@@ -167,7 +167,7 @@ const navSections = [
             <span class="workspace-sub">{{ displayName }}</span>
           </div>
         </div>
-      </div>
+      </RouterLink>
     </div>
 
     <!-- Menú de Navegación Organizado por Categorías -->
@@ -225,7 +225,7 @@ const navSections = [
           </button>
           <button type="button" class="dropdown-item" @click="router.push('/configuracion-empresa'); showUserMenu = false">
             <Building2 :size="14" />
-            <span>Configuración Viña</span>
+            <span>Configuración</span>
           </button>
           <div class="dropdown-divider"></div>
           <button type="button" class="dropdown-item logout-item" @click="handleLogout">
@@ -260,7 +260,7 @@ const navSections = [
   padding: 1.2rem 1rem .65rem;
 }
 
-.workspace-selector { padding: 0 .35rem; }
+.workspace-selector { display: block; color: inherit; text-decoration: none; padding: 0 .35rem; }
 
 .workspace-info {
   display: flex;

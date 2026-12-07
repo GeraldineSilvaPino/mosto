@@ -103,7 +103,7 @@ const routes = [
         path: 'configuracion-empresa',
         name: 'CompanyConfig',
         component: () => import('../views/CompanyConfigView.vue'),
-        meta: { adminEmpresa: true, title: 'Configuración Empresa / Viña', module: 'Módulo 5: Administración' }
+        meta: { adminEmpresa: true, title: 'Configuración', module: 'Módulo 5: Administración' }
       },
       {
         path: 'historial-alertas',

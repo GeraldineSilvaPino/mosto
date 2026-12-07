@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, onMounted, ref } from 'vue'
-import { ChevronDown, ChevronRight, Search, UserPlus, X } from 'lucide-vue-next'
+import { Warehouse, Pencil, ChevronDown, ChevronRight, Search, UserPlus, X } from 'lucide-vue-next'
 import masterService from '../services/masterService'
 import userService from '../services/userService'
 import authService from '../services/authService'
@@ -165,8 +165,11 @@ async function save() {
 <template>
   <div class="users-page">
     <header class="page-head">
-      <h1>Usuarios y roles</h1>
+      <h1>Usuarios</h1>
+      <div class="create-actions">
+        <button class="button" @click="open('warehouse-create')"><Warehouse :size="16" aria-hidden="true"/>Crear bodega</button>
       <button class="button primary" :disabled="!warehouse || loading" @click="open('create')"><UserPlus :size="16" aria-hidden="true"/>Crear usuario</button>
+      </div>
     </header>
     <p v-if="loadError" role="alert" class="error">{{ loadError }} <button class="text-action" @click="load">Reintentar</button></p>
     <p v-if="feedback" class="feedback" role="status">{{ feedback }}</p>
@@ -182,19 +185,17 @@ async function save() {
           <span class="select-wrap"><select id="warehouse" v-model="warehouseId" @change="changeWarehouse">
             <option v-for="w in warehouses" :key="w.id" :value="w.id">{{ w.nombre }}</option>
           </select><ChevronDown :size="16" aria-hidden="true"/></span>
+          <button class="edit-location" @click="open('warehouse-edit')" :aria-label="'Editar bodega ' + warehouse.nombre" title="Editar bodega"><Pencil :size="16" aria-hidden="true"/></button>
         </div>
         <LoadingSkeleton v-else-if="loading" class="role-filter-placeholder" layout="control" />
       </header>
-      <div class="toolbar">
-        <button class="button" @click="open('warehouse-create')">Crear bodega</button>
-        <button v-if="warehouse" class="button" @click="open('warehouse-edit')">Editar bodega</button>
-        <button v-if="warehouse && candidates.length" class="button" @click="open('assign')">Asignar persona existente</button>
-      </div>
+
       <template v-if="warehouse">
         <div class="toolbar">
           <label class="search"><Search :size="16" aria-hidden="true"/><input v-model="query" aria-label="Buscar por nombre o correo" type="search" placeholder="Buscar por nombre o correo"/></label>
           <label class="select-wrap"><select v-model="roleFilter" aria-label="Filtrar por rol"><option value="">Todos los roles</option><option v-for="(label,key) in roles" :key="key" :value="key">{{ label }}</option></select><ChevronDown :size="15" aria-hidden="true"/></label>
           <button v-if="roleFilter || query" class="text-action" @click="resetFilters">Limpiar filtros</button>
+          <button v-if="candidates.length" class="text-action assign" @click="open('assign')">Asignar persona existente</button>
         </div>
         <div v-if="visible.length">
           <div aria-hidden="true" class="columns"><span>Persona</span><span>Rol en esta bodega</span><span>Estado de cuenta</span></div>
@@ -287,7 +288,12 @@ h2 { font-size:clamp(1.7rem,2.8vw,2.15rem); }
 .page-head,.directory-head,.dialog-head,.toolbar,.search,.scope,.button,.account-line,footer { display:flex; align-items:center; gap:10px; }
 .page-head,.directory-head,.dialog-head,.account-line { justify-content:space-between; }
 .page-head,.directory-head,.toolbar,footer { flex-wrap:wrap; }
-.page-head { margin-bottom:19px; }
+.page-head { margin-bottom:24px; }
+.create-actions { display:flex; gap:8px; flex-wrap:wrap; }
+.edit-location { display:grid; place-items:center; width:36px; height:36px; flex:none; color:inherit; border:1px solid #866b79; border-radius:7px; }
+.edit-location:hover { background:#48343f; }
+.assign { margin-left:auto; }
+.scope .select-wrap { flex:1; }
 .button { justify-content:center; min-height:38px; padding:8px 13px; border:1px solid var(--rule); border-radius:7px; background:var(--paper); color:var(--ink); font:600 .83rem/1.4 var(--font-sans); }
 .button:hover:enabled { border-color:var(--wine); }
 .primary { color:var(--paper); background:var(--wine); border-color:var(--wine); }
@@ -306,7 +312,7 @@ button:disabled { opacity:.55; cursor:default; }
 .scope option { color:var(--ink); background:var(--paper); }
 .scope select:focus-visible { outline-color:#efc4cf; }
 .toolbar { padding:14px clamp(16px,2vw,28px); gap:12px 18px; }
-.search { flex:1 1 180px; color:var(--muted); min-width:0; }
+.search { flex:1 1 180px; max-width:340px; color:var(--muted); min-width:0; border:1px solid var(--rule); border-radius:7px; padding:2px 10px; }
 input[type=search] { width:100%; min-width:0; border:0; padding:7px 2px; background:transparent; font:400 .86rem var(--font-sans); color:var(--ink); }
 input::placeholder { color:var(--muted); }
 .text-action { color:var(--wine); font:600 .82rem/1.5 var(--font-sans); text-decoration:underline; text-underline-offset:3px; }
@@ -354,6 +360,9 @@ footer { justify-content:flex-end; border-top:1px solid var(--rule); padding-top
   .state { grid-column:2; }
   .member svg { grid-row:1/3; grid-column:3; }
   .directory-head { align-items:flex-start; }
+  .scope { width:100%; }
+  .scope select { width:100%; }
+  .assign { margin-left:0; }
   .directory-head,.toolbar { padding:14px; }
   .toolbar { gap:5px 10px; }
 }

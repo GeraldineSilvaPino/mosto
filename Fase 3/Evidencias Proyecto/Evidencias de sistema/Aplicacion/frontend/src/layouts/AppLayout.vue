@@ -8,7 +8,7 @@ import { usePermisos } from '../services/permisos'
 const { usuario } = usePermisos()
 const route = useRoute()
 const restringida = computed(() => route.meta.adminEmpresa && !usuario.value?.company_admin)
-const atlasLocations = { TankHistory: 'Historial', ProcessHistory: 'Historial', Dashboard: 'Dashboard general', CubaDetail: 'Detalle de cuba', CubaDetailParam: 'Detalle de cuba', AlertsAudit: 'Auditoría', Binnacle: 'Bitácora', Devices: 'Dispositivos IoT', Thresholds: 'Perfil y umbrales', Users: 'Usuarios y roles', CompanyConfig: 'Configuración de la viña' }
+const atlasLocations = { TankHistory: 'Historial', ProcessHistory: 'Historial', Dashboard: 'Dashboard general', CubaDetail: 'Detalle de cuba', CubaDetailParam: 'Detalle de cuba', AlertsAudit: 'Auditoría', Binnacle: 'Bitácora', Devices: 'Dispositivos IoT', Thresholds: 'Perfil y umbrales', Users: 'Usuarios', CompanyConfig: 'Configuración' }
 const atlasSection = computed(() => ({ TankHistory: 'Operación', ProcessHistory: 'Operación', Binnacle: 'Operación', Devices: 'Configuración', Thresholds: 'Configuración', Users: 'Administración', CompanyConfig: 'Administración' })[route.name] || 'Monitoreo')
 const usaAtlas = computed(() => Boolean(atlasLocations[route.name]))
 </script>
