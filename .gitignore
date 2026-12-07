@@ -3,6 +3,13 @@ node_modules/
 dist/
 dist-ssr/
 *.local
+/.agents/
+/.codex/
+/.impeccable/
+/DESIGN.md
+/PRODUCT.md
+/design.md
+/product.md
 
 # Python y entornos virtuales
 __pycache__/
@@ -44,3 +51,6 @@ htmlcov/
 ~$*
 AUDITORIA_CONGRUENCIA_DOCUMENTAL*
 **/backend/artifacts/
+
+# Notas personales locales; la documentación técnica sí se versiona.
+**/docs/notas-personales/
